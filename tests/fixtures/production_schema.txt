@@ -1,0 +1,152 @@
+COL agents.company_id uuid null=NO def=-
+COL agents.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL agents.id uuid null=NO def=gen_random_uuid()
+COL agents.last_seen timestamp with time zone null=YES def=-
+COL agents.name character varying(255) null=NO def=-
+COL agents.status character varying(50) null=YES def='IDLE'::character varying
+COL agents.token_hash character varying(255) null=YES def=-
+COL audit_logs.action character varying(100) null=NO def=-
+COL audit_logs.company_id uuid null=YES def=-
+COL audit_logs.details jsonb null=YES def=-
+COL audit_logs.id uuid null=NO def=gen_random_uuid()
+COL audit_logs.ip_address character varying(45) null=YES def=-
+COL audit_logs.target_id character varying(100) null=YES def=-
+COL audit_logs.target_type character varying(50) null=YES def=-
+COL audit_logs.timestamp timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL audit_logs.user_id uuid null=NO def=-
+COL companies.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL companies.deployment_token character varying(255) null=YES def=-
+COL companies.id uuid null=NO def=gen_random_uuid()
+COL companies.is_active boolean null=YES def=true
+COL companies.logo_url character varying(255) null=YES def=-
+COL companies.name character varying(255) null=NO def=-
+COL companies.org_size character varying(50) null=YES def=-
+COL companies.org_type character varying(100) null=YES def=-
+COL companies.owner_id uuid null=YES def=-
+COL companies.token_balance bigint null=NO def=0
+COL evidences.captured_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL evidences.id uuid null=NO def=gen_random_uuid()
+COL evidences.loot_data jsonb null=YES def=-
+COL evidences.payload_used text null=NO def=-
+COL evidences.vulnerability_id uuid null=NO def=-
+COL licenses.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL licenses.id uuid null=NO def=gen_random_uuid()
+COL licenses.license_status character varying(50) null=NO def='active'::character varying
+COL licenses.name character varying(255) null=NO def=-
+COL onboarding_invitations.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL onboarding_invitations.expires_at timestamp with time zone null=NO def=-
+COL onboarding_invitations.id uuid null=NO def=gen_random_uuid()
+COL onboarding_invitations.token_hash character varying(255) null=NO def=-
+COL onboarding_invitations.used_at timestamp with time zone null=YES def=-
+COL onboarding_invitations.user_id uuid null=NO def=-
+COL refresh_tokens.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL refresh_tokens.expires_at timestamp with time zone null=NO def=-
+COL refresh_tokens.id uuid null=NO def=gen_random_uuid()
+COL refresh_tokens.revoked boolean null=YES def=false
+COL refresh_tokens.token_hash character varying(255) null=NO def=-
+COL refresh_tokens.user_id uuid null=NO def=-
+COL scans.company_id uuid null=NO def=-
+COL scans.completed_at timestamp with time zone null=YES def=-
+COL scans.crew_report_json text null=YES def=-
+COL scans.crew_report_markdown text null=YES def=-
+COL scans.debug_bundle text null=YES def=-
+COL scans.id uuid null=NO def=gen_random_uuid()
+COL scans.report_pdf bytea null=YES def=-
+COL scans.started_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL scans.status character varying(50) null=NO def='PENDING'::character varying
+COL scans.target_image character varying(255) null=NO def=-
+COL scans.temporal_workflow_id character varying(255) null=NO def=-
+COL token_ledger.amount bigint null=NO def=-
+COL token_ledger.company_id uuid null=NO def=-
+COL token_ledger.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL token_ledger.id uuid null=NO def=gen_random_uuid()
+COL token_ledger.reason character varying(255) null=NO def=-
+COL token_ledger.scan_id uuid null=YES def=-
+COL users.activation_status USER-DEFINED null=NO def='active'::user_activation_status
+COL users.avatar_url text null=YES def=-
+COL users.company_id uuid null=YES def=-
+COL users.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL users.email character varying(255) null=NO def=-
+COL users.id uuid null=NO def=gen_random_uuid()
+COL users.is_active boolean null=YES def=true
+COL users.name character varying(255) null=YES def=-
+COL users.password_hash character varying(255) null=NO def=-
+COL users.role USER-DEFINED null=NO def='viewer'::user_role
+COL vulnerabilities.description text null=YES def=-
+COL vulnerabilities.discovered_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
+COL vulnerabilities.id uuid null=NO def=gen_random_uuid()
+COL vulnerabilities.proof_level character varying(16) null=YES def=-
+COL vulnerabilities.remediation text null=YES def=-
+COL vulnerabilities.scan_id uuid null=NO def=-
+COL vulnerabilities.severity character varying(20) null=NO def=-
+COL vulnerabilities.source character varying(32) null=YES def=-
+COL vulnerabilities.target_endpoint character varying(255) null=YES def=-
+COL vulnerabilities.vuln_type character varying(100) null=NO def=-
+CON agents agents_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+CON agents agents_company_id_name_key UNIQUE (company_id, name)
+CON agents agents_pkey PRIMARY KEY (id)
+CON audit_logs audit_logs_pkey PRIMARY KEY (id)
+CON companies companies_deployment_token_key UNIQUE (deployment_token)
+CON companies companies_name_key UNIQUE (name)
+CON companies companies_pkey PRIMARY KEY (id)
+CON companies fk_companies_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE SET NULL
+CON evidences evidences_pkey PRIMARY KEY (id)
+CON evidences evidences_vulnerability_id_fkey FOREIGN KEY (vulnerability_id) REFERENCES vulnerabilities(id) ON DELETE CASCADE
+CON licenses licenses_name_key UNIQUE (name)
+CON licenses licenses_pkey PRIMARY KEY (id)
+CON onboarding_invitations onboarding_invitations_pkey PRIMARY KEY (id)
+CON onboarding_invitations onboarding_invitations_token_hash_key UNIQUE (token_hash)
+CON onboarding_invitations onboarding_invitations_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+CON refresh_tokens refresh_tokens_pkey PRIMARY KEY (id)
+CON refresh_tokens refresh_tokens_token_hash_key UNIQUE (token_hash)
+CON refresh_tokens refresh_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+CON scans scans_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+CON scans scans_pkey PRIMARY KEY (id)
+CON scans scans_temporal_workflow_id_key UNIQUE (temporal_workflow_id)
+CON token_ledger token_ledger_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+CON token_ledger token_ledger_pkey PRIMARY KEY (id)
+CON token_ledger token_ledger_scan_id_fkey FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE SET NULL
+CON users users_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+CON users users_email_key UNIQUE (email)
+CON users users_pkey PRIMARY KEY (id)
+CON vulnerabilities vulnerabilities_pkey PRIMARY KEY (id)
+CON vulnerabilities vulnerabilities_scan_id_fkey FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE CASCADE
+ENUM user_activation_status: active,pending_activation
+ENUM user_role: superadmin,admin,billing_aegis,technicien,support,commercial,owner,billing_client,operateur,viewer
+EXT pgcrypto
+EXT plpgsql
+IDX agents_company_id_name_key public.agents USING btree (company_id, name)
+IDX agents_pkey public.agents USING btree (id)
+IDX audit_logs_pkey public.audit_logs USING btree (id)
+IDX companies_deployment_token_key public.companies USING btree (deployment_token)
+IDX companies_name_key public.companies USING btree (name)
+IDX companies_pkey public.companies USING btree (id)
+IDX evidences_pkey public.evidences USING btree (id)
+IDX idx_agents_company_id public.agents USING btree (company_id)
+IDX idx_agents_status public.agents USING btree (status)
+IDX idx_audit_logs_company_id public.audit_logs USING btree (company_id)
+IDX idx_audit_logs_timestamp public.audit_logs USING btree ("timestamp")
+IDX idx_audit_logs_user_id public.audit_logs USING btree (user_id)
+IDX idx_evidences_vulnerability_id public.evidences USING btree (vulnerability_id)
+IDX idx_onboarding_invitations_expires_at public.onboarding_invitations USING btree (expires_at)
+IDX idx_onboarding_invitations_user_id public.onboarding_invitations USING btree (user_id)
+IDX idx_refresh_tokens_user_id public.refresh_tokens USING btree (user_id)
+IDX idx_scans_company_id public.scans USING btree (company_id)
+IDX idx_scans_started_at public.scans USING btree (started_at)
+IDX idx_scans_status public.scans USING btree (status)
+IDX idx_token_ledger_company_id public.token_ledger USING btree (company_id)
+IDX idx_token_ledger_created_at public.token_ledger USING btree (created_at)
+IDX idx_users_company_id public.users USING btree (company_id)
+IDX idx_vulnerabilities_scan_id public.vulnerabilities USING btree (scan_id)
+IDX licenses_name_key public.licenses USING btree (name)
+IDX licenses_pkey public.licenses USING btree (id)
+IDX onboarding_invitations_pkey public.onboarding_invitations USING btree (id)
+IDX onboarding_invitations_token_hash_key public.onboarding_invitations USING btree (token_hash)
+IDX refresh_tokens_pkey public.refresh_tokens USING btree (id)
+IDX refresh_tokens_token_hash_key public.refresh_tokens USING btree (token_hash)
+IDX scans_pkey public.scans USING btree (id)
+IDX scans_temporal_workflow_id_key public.scans USING btree (temporal_workflow_id)
+IDX token_ledger_pkey public.token_ledger USING btree (id)
+IDX users_email_key public.users USING btree (email)
+IDX users_pkey public.users USING btree (id)
+IDX vulnerabilities_pkey public.vulnerabilities USING btree (id)

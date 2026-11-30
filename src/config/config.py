@@ -15,10 +15,11 @@ CREWAI_TASK_QUEUE = os.getenv("CREWAI_TASK_QUEUE", "CREWAI_TASK_QUEUE")
 # tolerate a cold or absent CrewAI worker; the E2E reference scenario sets it to
 # true so a "successful" scan always proves the AI produced something.
 CREWAI_REQUIRED = os.getenv("CREWAI_REQUIRED", "false").lower() == "true"
-# Schedule-to-start budget (seconds) for the CrewAI activity. Must cover a cold
-# Ollama model load, hence a conservative default well above the previous 30s.
+# Schedule-to-start budget (seconds) for the CrewAI activity. Brain enqueues
+# without checking for pollers, so this must cover KEDA scaling crewai-worker
+# from zero: queue polling, pod scheduling, image pull and worker startup.
 CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS = int(
-    os.getenv("CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS", "120")
+    os.getenv("CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS", "300")
 )
 
 # gRPC TLS Configuration

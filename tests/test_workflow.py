@@ -17,7 +17,6 @@ CREWAI_REQUESTS = []
 TARGETED_PENTEST_CALLS = []
 REPORT_REQUESTS = []
 CREWAI_REPORT_UPDATES = []
-TASK_QUEUE_POLLER_CHECKS = []
 
 
 @activity.defn(name="update_scan_status")
@@ -244,18 +243,6 @@ async def mock_update_scan_crew_report(
     return f"Successfully updated CrewAI report for scan {scan_id}"
 
 
-@activity.defn(name="check_task_queue_pollers")
-async def mock_check_task_queue_pollers(task_queue: str) -> bool:
-    TASK_QUEUE_POLLER_CHECKS.append(task_queue)
-    return True
-
-
-@activity.defn(name="check_task_queue_pollers")
-async def mock_check_task_queue_pollers_unavailable(task_queue: str) -> bool:
-    TASK_QUEUE_POLLER_CHECKS.append(task_queue)
-    return False
-
-
 @activity.defn(name="run_crew_pentest")
 async def mock_run_crew_pentest_with_markdown(payload: dict) -> dict:
     CREWAI_REQUESTS.append(payload)
@@ -376,7 +363,6 @@ async def test_pentest_workflow_failure():
 async def test_graph_driven_pentest_workflow_success():
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -384,7 +370,6 @@ async def test_graph_driven_pentest_workflow_success():
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -430,7 +415,6 @@ async def test_graph_driven_pentest_workflow_success():
                             "allow_patch_apply": False,
                             "allow_pr_create": False,
                         }
-                        assert TASK_QUEUE_POLLER_CHECKS[-1] == "CREWAI_TASK_QUEUE"
                         assert CREWAI_REPORT_UPDATES[-1]["scan_id"] == scan_id
                         assert (
                             '"status":"COMPLETED"'
@@ -464,10 +448,11 @@ async def test_graph_driven_pentest_workflow_success():
 
 
 @pytest.mark.asyncio
-async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_pollers():
+async def test_graph_driven_pentest_workflow_degrades_crewai_when_no_worker_takes_the_task(
+    short_crew_schedule_to_start,
+):
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -475,7 +460,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers_unavailable,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -511,7 +495,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
         f"Graph-driven scan {scan_id} on target nginx:latest successfully completed"
         in result
     )
-    assert TASK_QUEUE_POLLER_CHECKS[-1] == "CREWAI_TASK_QUEUE"
     assert CREWAI_REQUESTS == []
     assert CREWAI_REPORT_UPDATES[-1]["scan_id"] == scan_id
     assert '"status":"FAILED"' in CREWAI_REPORT_UPDATES[-1]["crew_report_json"]
@@ -522,7 +505,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
 async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_failed():
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -530,7 +512,6 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -579,6 +560,18 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
 
 
 @pytest.fixture
+def short_crew_schedule_to_start():
+    # The time-skipping test server does not fast-forward schedule-to-start
+    # timeouts on a queue with no poller, so keep the real wait short.
+    previous = brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS
+    brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS = 2
+    try:
+        yield
+    finally:
+        brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS = previous
+
+
+@pytest.fixture
 def crewai_required():
     previous = brain_config.CREWAI_REQUIRED
     brain_config.CREWAI_REQUIRED = True
@@ -589,10 +582,10 @@ def crewai_required():
 
 
 @pytest.mark.asyncio
-async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_pollers(
+async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_worker(
     crewai_required,
+    short_crew_schedule_to_start,
 ):
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -600,7 +593,6 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_poller
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers_unavailable,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -650,7 +642,6 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_crew_fail
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -1035,8 +1026,8 @@ def test_graph_driven_workflow_builds_failed_crew_report_from_error():
 
 
 def test_graph_driven_workflow_crewai_schedule_to_start_timeout_covers_cold_ollama():
-    # Must be generous enough for a cold Ollama model load, and overridable via env.
-    assert GraphDrivenPentestWorkflow.CREWAI_SCHEDULE_TO_START_TIMEOUT >= 120
+    # Must cover KEDA scaling crewai-worker from zero, and be overridable via env.
+    assert brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS >= 300
 
 
 def test_graph_driven_workflow_is_best_effort_on_crew_by_default():
@@ -1092,7 +1083,6 @@ async def test_graph_driven_workflow_downloads_minio_artifact_before_deploying()
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
                 mock_build_sandbox_topology,
-                mock_check_task_queue_pollers,
             ],
         ):
             async with Worker(

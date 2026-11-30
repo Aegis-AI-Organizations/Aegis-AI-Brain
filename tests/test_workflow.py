@@ -1,3 +1,4 @@
+from datetime import timedelta
 import uuid
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ CREWAI_REQUESTS = []
 TARGETED_PENTEST_CALLS = []
 REPORT_REQUESTS = []
 CREWAI_REPORT_UPDATES = []
+HEARTBEAT_TIMEOUTS = {}
 
 
 @activity.defn(name="update_scan_status")
@@ -178,6 +180,7 @@ async def mock_build_sandbox_topology(
 async def mock_run_targeted_pentest(
     target_host: str, port: int, targets: list[dict]
 ) -> dict:
+    HEARTBEAT_TIMEOUTS["run_targeted_pentest"] = activity.info().heartbeat_timeout
     return {
         "status": "COMPLETED",
         "vulnerabilities": [
@@ -211,6 +214,7 @@ async def mock_capture_run_targeted_pentest(
 
 @activity.defn(name="run_crew_pentest")
 async def mock_run_crew_pentest(payload: dict) -> dict:
+    HEARTBEAT_TIMEOUTS["run_crew_pentest"] = activity.info().heartbeat_timeout
     CREWAI_REQUESTS.append(payload)
     return {
         "status": "COMPLETED",
@@ -1283,3 +1287,16 @@ def test_graph_driven_workflow_deprioritizes_observability_endpoint():
         workflow._select_preferred_endpoint_workload(topology, attack_targets)
         == "backrest-vm-epitech"
     )
+
+
+@pytest.mark.asyncio
+async def test_long_running_activities_declare_a_heartbeat_timeout():
+    # Without a heartbeat_timeout, a worker dying mid-attack leaves the scan
+    # stuck until schedule_to_close (30 min).
+    HEARTBEAT_TIMEOUTS.clear()
+    await test_graph_driven_pentest_workflow_success()
+
+    for name in ("run_targeted_pentest", "run_crew_pentest"):
+        timeout = HEARTBEAT_TIMEOUTS[name]
+        assert timeout is not None, name
+        assert timedelta(seconds=30) <= timeout <= timedelta(minutes=5), name

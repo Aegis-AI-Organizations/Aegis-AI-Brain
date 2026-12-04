@@ -22,6 +22,42 @@ CONTENT_BOX_FILL_COLOR = (246, 249, 253)
 MUTED_TEXT_COLOR = (107, 114, 128)
 
 
+# Typographic characters LLMs emit that latin-1 lacks; mapped before the
+# generic fallback so the common cases stay readable instead of becoming "?".
+_CORE_FONT_FALLBACKS = str.maketrans(
+    {
+        "‘": "'",
+        "’": "'",
+        "“": '"',
+        "”": '"',
+        "–": "-",
+        "—": "-",
+        "…": "...",
+        "•": "*",
+        " ": " ",
+    }
+)
+
+
+class _ReportPDF(FPDF):
+    """FPDF that never fails on characters the built-in fonts cannot encode.
+
+    Report text includes LLM output, which can contain any Unicode. With the
+    core fonts (latin-1) fpdf raises on such characters, which used to fail the
+    PDF activity and the whole scan. Every string goes through normalize_text,
+    so replacing them here covers all cells.
+    """
+
+    def normalize_text(self, text: str) -> str:
+        if not self.is_ttf_font and self.core_fonts_encoding:
+            text = (
+                text.translate(_CORE_FONT_FALLBACKS)
+                .encode(self.core_fonts_encoding, errors="replace")
+                .decode(self.core_fonts_encoding)
+            )
+        return super().normalize_text(text)
+
+
 def _safe_text(value, default: str = "N/A") -> str:
     """Normalizes raw values into clean text for PDF rendering."""
     if value is None:
@@ -434,7 +470,7 @@ def build_report(
     """Builds a pentest-style PDF report and returns it as bytes."""
     vulnerabilities = vulnerabilities or []
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-    pdf = FPDF(format="A4")
+    pdf = _ReportPDF(format="A4")
     pdf.set_margins(left=18, top=18, right=18)
     pdf.set_auto_page_break(auto=True, margin=18)
 

@@ -29,8 +29,13 @@ async def test_auth_interceptor_valid_token():
 
     continuation = AsyncMock()
     with patch.object(
-        interceptor, "_resolve_identity",
-        return_value={"user_id": "test-user", "company_id": "test-company", "role": "admin"},
+        interceptor,
+        "_resolve_identity",
+        return_value={
+            "user_id": "test-user",
+            "company_id": "test-company",
+            "role": "admin",
+        },
     ):
         await interceptor.intercept_service(continuation, handler_details)
 

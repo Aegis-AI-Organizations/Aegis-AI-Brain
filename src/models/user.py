@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from models.company import Company
     from models.onboarding_invitation import OnboardingInvitation
     from models.refresh_token import RefreshToken
+    from models.workspace_membership import WorkspaceMembership
 
 
 class UserRole(str, enum.Enum):

@@ -317,7 +317,9 @@ async def test_scan_service_watch_all_ignores_other_workspace():
 
     servicer = ScanService(AsyncMock())
     servicer._get_scan_status_db = MagicMock(
-        side_effect=lambda scan_id, company_id: ("RUNNING",) if scan_id == "own-scan" and company_id == "test-company" else None
+        side_effect=lambda scan_id, company_id: ("RUNNING",)
+        if scan_id == "own-scan" and company_id == "test-company"
+        else None
     )
     stream = servicer.WatchScanStatus(scan_pb2.WatchScanStatusRequest(), MockContext())
     next_update = asyncio.create_task(anext(stream))

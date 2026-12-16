@@ -13,7 +13,15 @@ from config.config import JWT_SECRET
 from grpc_services.auth import AuthService
 from grpc_services.interceptors import AuthInterceptor
 from grpc_services.utils import verified_identity
-from models import Base, Company, RefreshToken, TokenLedger, User, UserRole, WorkspaceMembership
+from models import (
+    Base,
+    Company,
+    RefreshToken,
+    TokenLedger,
+    User,
+    UserRole,
+    WorkspaceMembership,
+)
 from utils.auth_utils import verify_password
 from unittest.mock import AsyncMock
 
@@ -23,6 +31,7 @@ def registration_db():
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
+
     @event.listens_for(engine, "connect")
     def enable_foreign_keys(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
@@ -34,7 +43,9 @@ def registration_db():
 
 def register(service, email="  SOLO@Example.com  "):
     return service._register_db_sync(
-        auth_pb2.RegisterRequest(name="Solo", email=email, password="strong-password-123")
+        auth_pb2.RegisterRequest(
+            name="Solo", email=email, password="strong-password-123"
+        )
     )
 
 
@@ -52,7 +63,9 @@ def test_registration_creates_one_private_workspace_and_one_credit(registration_
         assert user.email == "solo@example.com"
         assert verify_password("strong-password-123", user.password_hash)
         assert user.is_active and user.role == UserRole.owner
-        assert user.company_id == company.id == membership.company_id == ledger.company_id
+        assert (
+            user.company_id == company.id == membership.company_id == ledger.company_id
+        )
         assert company.owner_id == user.id == membership.user_id
         assert company.visibility == "private"
         assert membership.role == UserRole.owner
@@ -60,7 +73,9 @@ def test_registration_creates_one_private_workspace_and_one_credit(registration_
         assert ledger.scan_id is None
         assert len(db.scalars(select(RefreshToken)).all()) == 1
         assert db.scalars(select(RefreshToken)).one().user_id == user.id
-        assert jwt.decode(access_token, JWT_SECRET, algorithms=["HS256"])["company_id"] == str(company.id)
+        assert jwt.decode(access_token, JWT_SECRET, algorithms=["HS256"])[
+            "company_id"
+        ] == str(company.id)
         assert refresh_token
 
 
@@ -107,12 +122,18 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
         second = Company(name="Shared", visibility="shared", token_balance=0)
         db.add(second)
         db.flush()
-        db.add(WorkspaceMembership(
-            user_id=uuid.UUID(initial["sub"]), company_id=second.id, role=UserRole.viewer
-        ))
+        db.add(
+            WorkspaceMembership(
+                user_id=uuid.UUID(initial["sub"]),
+                company_id=second.id,
+                role=UserRole.viewer,
+            )
+        )
         db.commit()
         second_id = second.id
-    switched, code = service._switch_workspace_db_sync(str(initial["sub"]), str(second_id))
+    switched, code = service._switch_workspace_db_sync(
+        str(initial["sub"]), str(second_id)
+    )
     assert code.name == "SUCCESS"
     claims = jwt.decode(switched, JWT_SECRET, algorithms=["HS256"])
     assert claims["company_id"] == str(second_id)
@@ -121,7 +142,9 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
         auth_pb2.LoginRequest(email="solo@example.com", password="strong-password-123")
     )
     assert code.name == "SUCCESS"
-    assert jwt.decode(login[0], JWT_SECRET, algorithms=["HS256"])["company_id"] == str(second_id)
+    assert jwt.decode(login[0], JWT_SECRET, algorithms=["HS256"])["company_id"] == str(
+        second_id
+    )
     renewed, code = service._refresh_db_sync(refresh_token)
     assert code.name == "SUCCESS"
     assert jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["role"] == "viewer"
@@ -130,13 +153,20 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
         db.commit()
     renewed, code = service._refresh_db_sync(refresh_token)
     assert code.name == "SUCCESS"
-    assert jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["company_id"] == initial["company_id"]
-    denied, code = service._switch_workspace_db_sync(str(initial["sub"]), str(second_id))
+    assert (
+        jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["company_id"]
+        == initial["company_id"]
+    )
+    denied, code = service._switch_workspace_db_sync(
+        str(initial["sub"]), str(second_id)
+    )
     assert denied is None and code.name == "FORBIDDEN"
 
 
 @pytest.mark.asyncio
-async def test_old_jwt_uses_current_membership_and_rejects_removed_user(registration_db):
+async def test_old_jwt_uses_current_membership_and_rejects_removed_user(
+    registration_db,
+):
     service = AuthService()
     service._session_factory = registration_db
     (token, _), _ = register(service)
@@ -148,15 +178,22 @@ async def test_old_jwt_uses_current_membership_and_rejects_removed_user(registra
         method = "/aegis.v2.ScanService/StartScan"
         invocation_metadata = [("authorization", f"Bearer {token}")]
 
-    continuation = AsyncMock(return_value=MagicMock(request_streaming=False, response_streaming=False))
+    continuation = AsyncMock(
+        return_value=MagicMock(request_streaming=False, response_streaming=False)
+    )
     with Session(registration_db.kw["bind"]) as db:
-        db.get(WorkspaceMembership, (uuid.UUID(claims["sub"]), uuid.UUID(claims["company_id"]))).role = UserRole.viewer
+        db.get(
+            WorkspaceMembership,
+            (uuid.UUID(claims["sub"]), uuid.UUID(claims["company_id"])),
+        ).role = UserRole.viewer
         db.commit()
     await interceptor.intercept_service(continuation, Details())
     assert verified_identity.get()["role"] == "viewer"
 
     with Session(registration_db.kw["bind"]) as db:
-        db.query(WorkspaceMembership).filter_by(user_id=uuid.UUID(claims["sub"])).delete()
+        db.query(WorkspaceMembership).filter_by(
+            user_id=uuid.UUID(claims["sub"])
+        ).delete()
         db.commit()
     result = await interceptor.intercept_service(continuation, Details())
     assert verified_identity.get() is None
@@ -173,15 +210,19 @@ async def test_get_me_reports_workspace_from_access_token(registration_db):
         shared = Company(name="Team", visibility="shared", token_balance=0)
         db.add(shared)
         db.flush()
-        db.add(WorkspaceMembership(
-            user_id=uuid.UUID(claims["sub"]), company_id=shared.id, role=UserRole.viewer
-        ))
+        db.add(
+            WorkspaceMembership(
+                user_id=uuid.UUID(claims["sub"]),
+                company_id=shared.id,
+                role=UserRole.viewer,
+            )
+        )
         db.commit()
         shared_id = str(shared.id)
     service._switch_workspace_db_sync(claims["sub"], shared_id)
-    identity_token = verified_identity.set({
-        "user_id": claims["sub"], "company_id": claims["company_id"], "role": "owner"
-    })
+    identity_token = verified_identity.set(
+        {"user_id": claims["sub"], "company_id": claims["company_id"], "role": "owner"}
+    )
     try:
         response = await service.GetMe(auth_pb2.GetMeRequest(), MagicMock())
     finally:
@@ -197,7 +238,8 @@ async def test_register_rejects_invalid_input_without_writing(registration_db):
     service._session_factory = registration_db
     context = MagicMock()
     response = await service.Register(
-        auth_pb2.RegisterRequest(name="Solo", email="invalid", password="short"), context
+        auth_pb2.RegisterRequest(name="Solo", email="invalid", password="short"),
+        context,
     )
     assert response.access_token == ""
     context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)
@@ -209,7 +251,9 @@ async def test_register_rejects_invalid_input_without_writing(registration_db):
 async def test_register_reports_duplicate_email(registration_db):
     service = AuthService()
     service._session_factory = registration_db
-    request = auth_pb2.RegisterRequest(name="Solo", email="solo@example.com", password="strong-password-123")
+    request = auth_pb2.RegisterRequest(
+        name="Solo", email="solo@example.com", password="strong-password-123"
+    )
     assert (await service.Register(request, MagicMock())).access_token
     context = MagicMock()
     assert (await service.Register(request, context)).access_token == ""

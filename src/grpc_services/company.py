@@ -12,7 +12,7 @@ from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserRole, UserActivationStatus
 from models.workspace_membership import WorkspaceMembership
 from models.workspace_invitation import WorkspaceInvitation
-from sqlalchemy import String, or_, select
+from sqlalchemy import String
 from sqlalchemy.orm import joinedload
 from grpc_services.utils import with_identity
 from .broadcaster import broadcaster
@@ -84,26 +84,42 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
     def _workspace_summary(membership, active_id):
         company = membership.company
         return company_pb2.WorkspaceSummary(
-            id=str(company.id), name=company.name, visibility=company.visibility,
-            role=membership.role.value, active=str(company.id) == str(active_id),
+            id=str(company.id),
+            name=company.name,
+            visibility=company.visibility,
+            role=membership.role.value,
+            active=str(company.id) == str(active_id),
         )
 
     @with_identity(verified_only=True)
     async def ListWorkspaces(self, request, context, identity):
         def load():
             with self.session_factory() as db:
-                memberships = db.query(WorkspaceMembership).options(
-                    joinedload(WorkspaceMembership.company)
-                ).filter(WorkspaceMembership.user_id == uuid.UUID(identity["user_id"])).all()
-                return company_pb2.ListWorkspacesResponse(workspaces=[
-                    self._workspace_summary(m, identity.get("company_id")) for m in memberships
-                ])
+                memberships = (
+                    db.query(WorkspaceMembership)
+                    .options(joinedload(WorkspaceMembership.company))
+                    .filter(
+                        WorkspaceMembership.user_id == uuid.UUID(identity["user_id"])
+                    )
+                    .all()
+                )
+                return company_pb2.ListWorkspacesResponse(
+                    workspaces=[
+                        self._workspace_summary(m, identity.get("company_id"))
+                        for m in memberships
+                    ]
+                )
+
         return await asyncio.to_thread(load)
 
     @with_identity(verified_only=True)
     async def CreateWorkspace(self, request, context, identity):
         name = request.name.strip()
-        if not name or len(name) > 255 or request.visibility not in ("private", "shared"):
+        if (
+            not name
+            or len(name) > 255
+            or request.visibility not in ("private", "shared")
+        ):
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
             return company_pb2.CreateWorkspaceResponse()
 
@@ -112,15 +128,25 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 user = db.get(User, uuid.UUID(identity["user_id"]))
                 if not user or not user.is_active:
                     return None
-                company = Company(name=name, visibility=request.visibility, owner_id=user.id, token_balance=0)
+                company = Company(
+                    name=name,
+                    visibility=request.visibility,
+                    owner_id=user.id,
+                    token_balance=0,
+                )
                 db.add(company)
                 db.flush()
-                membership = WorkspaceMembership(user_id=user.id, company_id=company.id, role=UserRole.owner)
+                membership = WorkspaceMembership(
+                    user_id=user.id, company_id=company.id, role=UserRole.owner
+                )
                 membership.company = company
                 db.add(membership)
-                summary = self._workspace_summary(membership, identity.get("company_id"))
+                summary = self._workspace_summary(
+                    membership, identity.get("company_id")
+                )
                 db.commit()
                 return summary
+
         summary = await asyncio.to_thread(create)
         if summary is None:
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
@@ -135,18 +161,23 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
         def convert():
             with self.session_factory() as db:
-                company = db.query(Company).filter(
-                    Company.id == uuid.UUID(identity["company_id"])
-                ).with_for_update().first()
+                company = (
+                    db.query(Company)
+                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    .with_for_update()
+                    .first()
+                )
                 if not company or str(company.owner_id) != identity["user_id"]:
                     return None, grpc.StatusCode.PERMISSION_DENIED
                 membership = db.get(WorkspaceMembership, (company.owner_id, company.id))
                 if not membership or membership.role != UserRole.owner:
                     return None, grpc.StatusCode.PERMISSION_DENIED
                 if request.visibility == "private":
-                    members = db.query(WorkspaceMembership).filter(
-                        WorkspaceMembership.company_id == company.id
-                    ).count()
+                    members = (
+                        db.query(WorkspaceMembership)
+                        .filter(WorkspaceMembership.company_id == company.id)
+                        .count()
+                    )
                     if members != 1:
                         return None, grpc.StatusCode.FAILED_PRECONDITION
                     db.query(WorkspaceInvitation).filter(
@@ -157,6 +188,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 summary = self._workspace_summary(membership, identity["company_id"])
                 db.commit()
                 return summary, None
+
         summary, error = await asyncio.to_thread(convert)
         if error:
             context.set_code(error)
@@ -166,24 +198,35 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
     @staticmethod
     def _workspace_member(membership):
         return company_pb2.WorkspaceMember(
-            user_id=str(membership.user_id), email=membership.user.email,
+            user_id=str(membership.user_id),
+            email=membership.user.email,
             role=membership.role.value,
         )
 
     @with_identity(verified_only=True)
     async def InviteWorkspaceMember(self, request, context, identity):
         email = request.email.strip().lower()
-        if not email or len(email) > 255 or "@" not in email or request.role not in ("viewer", "operateur"):
+        if (
+            not email
+            or len(email) > 255
+            or "@" not in email
+            or request.role not in ("viewer", "operateur")
+        ):
             context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
             return company_pb2.InviteWorkspaceMemberResponse()
 
         def invite():
             with self.session_factory() as db:
-                company = db.query(Company).filter(
-                    Company.id == uuid.UUID(identity["company_id"])
-                ).with_for_update().first()
-                if not company or str(company.owner_id) != identity["user_id"] or not db.get(
-                    WorkspaceMembership, (company.owner_id, company.id)
+                company = (
+                    db.query(Company)
+                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    .with_for_update()
+                    .first()
+                )
+                if (
+                    not company
+                    or str(company.owner_id) != identity["user_id"]
+                    or not db.get(WorkspaceMembership, (company.owner_id, company.id))
                 ):
                     return None, None, grpc.StatusCode.PERMISSION_DENIED
                 if company.visibility != "shared":
@@ -192,12 +235,17 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 if user and db.get(WorkspaceMembership, (user.id, company.id)):
                     return None, None, grpc.StatusCode.ALREADY_EXISTS
                 token = generate_opaque_token("aegis_ws_")
-                db.add(WorkspaceInvitation(
-                    company_id=company.id, email=email, role=UserRole(request.role),
-                    token_hash=hash_token(token),
-                    expires_at=datetime.now(timezone.utc) + timedelta(hours=ONBOARDING_INVITATION_TTL_HOURS),
-                    invited_by=uuid.UUID(identity["user_id"]),
-                ))
+                db.add(
+                    WorkspaceInvitation(
+                        company_id=company.id,
+                        email=email,
+                        role=UserRole(request.role),
+                        token_hash=hash_token(token),
+                        expires_at=datetime.now(timezone.utc)
+                        + timedelta(hours=ONBOARDING_INVITATION_TTL_HOURS),
+                        invited_by=uuid.UUID(identity["user_id"]),
+                    )
+                )
                 db.commit()
                 return token, company.name, None
 
@@ -208,7 +256,9 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         url = f"{FRONTEND_BASE_URL.rstrip('/')}/workspace-invitation?{urlencode({'token': token})}"
         try:
             await asyncio.to_thread(
-                self.email_service.send_email, email, f"Invitation à {company_name}",
+                self.email_service.send_email,
+                email,
+                f"Invitation à {company_name}",
                 f'<p>Rejoignez {escape(company_name)} : <a href="{escape(url, quote=True)}">Accepter l’invitation</a></p>',
                 f"Rejoignez {company_name} : {url}",
             )
@@ -226,30 +276,50 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
         def accept():
             with self.session_factory() as db:
-                invitation = db.query(WorkspaceInvitation).filter(
-                    WorkspaceInvitation.token_hash == hash_token(request.invitation_token)
-                ).first()
+                invitation = (
+                    db.query(WorkspaceInvitation)
+                    .filter(
+                        WorkspaceInvitation.token_hash
+                        == hash_token(request.invitation_token)
+                    )
+                    .first()
+                )
                 if not invitation:
                     return None, grpc.StatusCode.INVALID_ARGUMENT
-                company = db.query(Company).filter(
-                    Company.id == invitation.company_id
-                ).with_for_update().first()
+                company = (
+                    db.query(Company)
+                    .filter(Company.id == invitation.company_id)
+                    .with_for_update()
+                    .first()
+                )
                 db.refresh(invitation)
                 expiry = invitation.expires_at
                 if expiry.tzinfo is None:
                     expiry = expiry.replace(tzinfo=timezone.utc)
-                if invitation.consumed_at or expiry <= datetime.now(timezone.utc) or company.visibility != "shared":
+                if (
+                    invitation.consumed_at
+                    or expiry <= datetime.now(timezone.utc)
+                    or company.visibility != "shared"
+                ):
                     return None, grpc.StatusCode.INVALID_ARGUMENT
                 user = db.get(User, uuid.UUID(identity["user_id"]))
-                if not user or not user.is_active or user.email.lower() != invitation.email:
+                if (
+                    not user
+                    or not user.is_active
+                    or user.email.lower() != invitation.email
+                ):
                     return None, grpc.StatusCode.PERMISSION_DENIED
                 if db.get(WorkspaceMembership, (user.id, company.id)):
                     return None, grpc.StatusCode.ALREADY_EXISTS
-                membership = WorkspaceMembership(user_id=user.id, company_id=company.id, role=invitation.role)
+                membership = WorkspaceMembership(
+                    user_id=user.id, company_id=company.id, role=invitation.role
+                )
                 membership.company = company
                 db.add(membership)
                 invitation.consumed_at = datetime.now(timezone.utc)
-                summary = self._workspace_summary(membership, identity.get("company_id"))
+                summary = self._workspace_summary(
+                    membership, identity.get("company_id")
+                )
                 db.commit()
                 return summary, None
 
@@ -264,11 +334,17 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         def load():
             with self.session_factory() as db:
                 company_id = uuid.UUID(identity["company_id"])
-                if not db.get(WorkspaceMembership, (uuid.UUID(identity["user_id"]), company_id)):
+                if not db.get(
+                    WorkspaceMembership, (uuid.UUID(identity["user_id"]), company_id)
+                ):
                     return None
-                return [self._workspace_member(member) for member in db.query(WorkspaceMembership).options(
-                    joinedload(WorkspaceMembership.user)
-                ).filter(WorkspaceMembership.company_id == company_id).all()]
+                return [
+                    self._workspace_member(member)
+                    for member in db.query(WorkspaceMembership)
+                    .options(joinedload(WorkspaceMembership.user))
+                    .filter(WorkspaceMembership.company_id == company_id)
+                    .all()
+                ]
 
         members = await asyncio.to_thread(load)
         if members is None:
@@ -289,8 +365,17 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
         def update():
             with self.session_factory() as db:
-                company = db.query(Company).filter(Company.id == uuid.UUID(identity["company_id"])).with_for_update().first()
-                if not company or company.visibility != "shared" or str(company.owner_id) != identity["user_id"]:
+                company = (
+                    db.query(Company)
+                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    .with_for_update()
+                    .first()
+                )
+                if (
+                    not company
+                    or company.visibility != "shared"
+                    or str(company.owner_id) != identity["user_id"]
+                ):
                     return None, grpc.StatusCode.PERMISSION_DENIED
                 member = db.get(WorkspaceMembership, (target_id, company.id))
                 if not member:
@@ -318,8 +403,17 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
         def remove():
             with self.session_factory() as db:
-                company = db.query(Company).filter(Company.id == uuid.UUID(identity["company_id"])).with_for_update().first()
-                if not company or company.visibility != "shared" or str(company.owner_id) != identity["user_id"]:
+                company = (
+                    db.query(Company)
+                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    .with_for_update()
+                    .first()
+                )
+                if (
+                    not company
+                    or company.visibility != "shared"
+                    or str(company.owner_id) != identity["user_id"]
+                ):
                     return grpc.StatusCode.PERMISSION_DENIED
                 if target_id == company.owner_id:
                     return grpc.StatusCode.FAILED_PRECONDITION
@@ -488,9 +582,11 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
                 # Update user's company_id
                 owner.company_id = new_company.id
-                db.add(WorkspaceMembership(
-                    user_id=owner.id, company_id=new_company.id, role=UserRole.owner
-                ))
+                db.add(
+                    WorkspaceMembership(
+                        user_id=owner.id, company_id=new_company.id, role=UserRole.owner
+                    )
+                )
 
                 db.commit()
                 # Broadcast company creation
@@ -549,9 +645,13 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 )
                 db.add(new_owner)
                 db.flush()  # Get Owner ID
-                db.add(WorkspaceMembership(
-                    user_id=new_owner.id, company_id=new_company.id, role=UserRole.owner
-                ))
+                db.add(
+                    WorkspaceMembership(
+                        user_id=new_owner.id,
+                        company_id=new_company.id,
+                        role=UserRole.owner,
+                    )
+                )
 
                 # 5. Generate first-login invitation token.
                 invitation_token = generate_opaque_token("aegis_inv_")
@@ -868,9 +968,11 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 )
                 db.add(new_user)
                 db.flush()
-                db.add(WorkspaceMembership(
-                    user_id=new_user.id, company_id=company.id, role=user_role
-                ))
+                db.add(
+                    WorkspaceMembership(
+                        user_id=new_user.id, company_id=company.id, role=user_role
+                    )
+                )
 
                 invitation_token = generate_opaque_token("aegis_inv_")
                 invitation = OnboardingInvitation(
@@ -894,7 +996,9 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         requester_id = str(identity.get("user_id") or "")
         if requester_id and requester_id == str(user_id):
             return None, "Cannot update your own role"
-        if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(company_id) != str(identity.get("company_id")):
+        if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(
+            company_id
+        ) != str(identity.get("company_id")):
             return None, "User not found"
 
         with self.session_factory() as db:
@@ -910,7 +1014,13 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             membership.role = user_role
             db.commit()
             broadcaster.broadcast(
-                "team", ("USER_UPDATED", str(company_id), str(user_id), membership.user.name or "")
+                "team",
+                (
+                    "USER_UPDATED",
+                    str(company_id),
+                    str(user_id),
+                    membership.user.name or "",
+                ),
             )
             return str(user_id), None
 
@@ -918,7 +1028,9 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         requester_id = str(identity.get("user_id") or "")
         if requester_id and requester_id == str(user_id):
             return None, "Cannot change your own account status"
-        if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(company_id) != str(identity.get("company_id")):
+        if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(
+            company_id
+        ) != str(identity.get("company_id")):
             return None, "User not found"
 
         with self.session_factory() as db:
@@ -927,9 +1039,12 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 return None, "User not found"
             if membership.role == UserRole.owner:
                 return None, "Owners cannot change their account status"
-            if db.query(WorkspaceMembership).filter(
-                WorkspaceMembership.user_id == user_id
-            ).count() > 1:
+            if (
+                db.query(WorkspaceMembership)
+                .filter(WorkspaceMembership.user_id == user_id)
+                .count()
+                > 1
+            ):
                 return None, "Cannot change account status across workspaces"
 
             user = membership.user

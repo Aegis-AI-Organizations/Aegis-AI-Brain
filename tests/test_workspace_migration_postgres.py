@@ -9,12 +9,16 @@ from alembic import command
 from alembic.config import Config
 
 
-@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_URL"), reason="requires disposable PostgreSQL")
+@pytest.mark.skipif(
+    not os.getenv("TEST_POSTGRES_URL"), reason="requires disposable PostgreSQL"
+)
 def test_workspace_migration_preserves_resources_and_backfills_members():
     source_url = sa.make_url(os.environ["TEST_POSTGRES_URL"])
     database = f"workspace_migration_{uuid4().hex}"
     url = source_url.set(database=database)
-    admin = sa.create_engine(source_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    admin = sa.create_engine(
+        source_url.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
     with admin.connect() as connection:
         connection.exec_driver_sql(f'CREATE DATABASE "{database}"')
     engine = sa.create_engine(url)
@@ -35,11 +39,15 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
         )
         with engine.begin() as connection:
             connection.execute(
-                sa.text("INSERT INTO companies(id, name, token_balance) VALUES (:id, 'Acme', 37)"),
+                sa.text(
+                    "INSERT INTO companies(id, name, token_balance) VALUES (:id, 'Acme', 37)"
+                ),
                 {"id": company},
             )
             connection.execute(
-                sa.text("INSERT INTO companies(id, name, token_balance) VALUES (:id, 'Orphan', 0)"),
+                sa.text(
+                    "INSERT INTO companies(id, name, token_balance) VALUES (:id, 'Orphan', 0)"
+                ),
                 {"id": ownerless},
             )
             for user_id, email, company_id, role, status in (
@@ -53,7 +61,13 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
                         "INSERT INTO users(id,email,password_hash,company_id,role,activation_status) "
                         "VALUES (:id,:email,'hash',:company_id,:role,:status)"
                     ),
-                    dict(id=user_id, email=email, company_id=company_id, role=role, status=status),
+                    dict(
+                        id=user_id,
+                        email=email,
+                        company_id=company_id,
+                        role=role,
+                        status=status,
+                    ),
                 )
             connection.execute(
                 sa.text("UPDATE companies SET owner_id=:owner WHERE id=:company"),
@@ -98,44 +112,81 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
                 sa.text("SELECT visibility, token_balance FROM companies WHERE id=:id"),
                 {"id": company},
             ).one() == ("shared", 37)
-            assert connection.execute(
-                sa.text("SELECT token_balance FROM companies WHERE id=:id"),
-                {"id": solo[0][1]},
-            ).scalar_one() == 0
-            assert connection.execute(sa.text("SELECT count(*) FROM token_ledger")).scalar_one() == 1
-            assert connection.execute(
-                sa.text("SELECT company_id FROM agents WHERE id=:id"), {"id": agent}
-            ).scalar_one() == company
+            assert (
+                connection.execute(
+                    sa.text("SELECT token_balance FROM companies WHERE id=:id"),
+                    {"id": solo[0][1]},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    sa.text("SELECT count(*) FROM token_ledger")
+                ).scalar_one()
+                == 1
+            )
+            assert (
+                connection.execute(
+                    sa.text("SELECT company_id FROM agents WHERE id=:id"), {"id": agent}
+                ).scalar_one()
+                == company
+            )
             assert connection.execute(
                 sa.text("SELECT company_id, scan_id FROM token_ledger WHERE id=:id"),
                 {"id": ledger},
             ).one() == (company, scan)
-            before_retry = (connection.execute(sa.text("SELECT count(*) FROM companies")).scalar_one(),
-                            connection.execute(sa.text("SELECT count(*) FROM workspace_memberships")).scalar_one())
+            before_retry = (
+                connection.execute(
+                    sa.text("SELECT count(*) FROM companies")
+                ).scalar_one(),
+                connection.execute(
+                    sa.text("SELECT count(*) FROM workspace_memberships")
+                ).scalar_one(),
+            )
         command.upgrade(config, "head")
         with engine.connect() as connection:
-            assert (connection.execute(sa.text("SELECT count(*) FROM companies")).scalar_one(),
-                    connection.execute(sa.text("SELECT count(*) FROM workspace_memberships")).scalar_one()) == before_retry
+            assert (
+                connection.execute(
+                    sa.text("SELECT count(*) FROM companies")
+                ).scalar_one(),
+                connection.execute(
+                    sa.text("SELECT count(*) FROM workspace_memberships")
+                ).scalar_one(),
+            ) == before_retry
         with engine.begin() as connection:
             duplicate = uuid4()
             connection.execute(
-                sa.text("INSERT INTO companies(id,name,owner_id) VALUES (:id,'Acme',:owner)"),
+                sa.text(
+                    "INSERT INTO companies(id,name,owner_id) VALUES (:id,'Acme',:owner)"
+                ),
                 dict(id=duplicate, owner=unassigned),
             )
         with pytest.raises(RuntimeError, match="Cannot downgrade"):
             command.downgrade(config, "20260525_0001")
         with engine.connect() as connection:
-            assert connection.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "20261216_0002"
+            assert (
+                connection.execute(
+                    sa.text("SELECT version_num FROM alembic_version")
+                ).scalar_one()
+                == "20261216_0002"
+            )
         with engine.begin() as connection:
-            connection.execute(sa.text("DELETE FROM companies WHERE id=:id"), {"id": duplicate})
-            connection.execute(sa.text("DELETE FROM companies WHERE id=:id"), {"id": solo[0][1]})
-            connection.execute(sa.text("UPDATE users SET company_id=:company WHERE id=:owner"),
-                               dict(company=company, owner=owner))
+            connection.execute(
+                sa.text("DELETE FROM companies WHERE id=:id"), {"id": duplicate}
+            )
+            connection.execute(
+                sa.text("DELETE FROM companies WHERE id=:id"), {"id": solo[0][1]}
+            )
+            connection.execute(
+                sa.text("UPDATE users SET company_id=:company WHERE id=:owner"),
+                dict(company=company, owner=owner),
+            )
         with pytest.raises(RuntimeError, match="Cannot downgrade"):
             command.downgrade(config, "20260525_0001")
         with engine.begin() as connection:
             connection.execute(
-                sa.text("UPDATE users SET role='owner' WHERE id=:owner"), {"owner": owner}
+                sa.text("UPDATE users SET role='owner' WHERE id=:owner"),
+                {"owner": owner},
             )
             invitation = uuid4()
             connection.execute(
@@ -148,11 +199,17 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
         with pytest.raises(RuntimeError, match="Cannot downgrade"):
             command.downgrade(config, "20260525_0001")
         with engine.begin() as connection:
-            assert connection.execute(
-                sa.text("SELECT count(*) FROM workspace_invitations WHERE id=:id"),
+            assert (
+                connection.execute(
+                    sa.text("SELECT count(*) FROM workspace_invitations WHERE id=:id"),
+                    {"id": invitation},
+                ).scalar_one()
+                == 1
+            )
+            connection.execute(
+                sa.text("DELETE FROM workspace_invitations WHERE id=:id"),
                 {"id": invitation},
-            ).scalar_one() == 1
-            connection.execute(sa.text("DELETE FROM workspace_invitations WHERE id=:id"), {"id": invitation})
+            )
         command.downgrade(config, "20260525_0001")
     finally:
         engine.dispose()

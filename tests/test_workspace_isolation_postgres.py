@@ -41,7 +41,9 @@ def pg_session_factory():
     source_url = sa.make_url(os.environ["TEST_POSTGRES_URL"])
     database = f"workspace_isolation_{uuid.uuid4().hex}"
     url = source_url.set(database=database)
-    admin = sa.create_engine(source_url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    admin = sa.create_engine(
+        source_url.set(database="postgres"), isolation_level="AUTOCOMMIT"
+    )
     with admin.connect() as connection:
         connection.exec_driver_sql(f'CREATE DATABASE "{database}"')
 
@@ -114,11 +116,27 @@ async def _two_workspaces_for_one_user(pg_session_factory):
 
 @pytest.mark.asyncio
 async def test_agents_are_scoped_to_the_active_workspace(pg_session_factory):
-    user_id, workspace_a, workspace_b = await _two_workspaces_for_one_user(pg_session_factory)
+    user_id, workspace_a, workspace_b = await _two_workspaces_for_one_user(
+        pg_session_factory
+    )
 
     with pg_session_factory() as db:
-        db.add(Agent(id=str(uuid.uuid4()), company_id=workspace_a, name="agent-a", status="IDLE"))
-        db.add(Agent(id=str(uuid.uuid4()), company_id=workspace_b, name="agent-b", status="IDLE"))
+        db.add(
+            Agent(
+                id=str(uuid.uuid4()),
+                company_id=workspace_a,
+                name="agent-a",
+                status="IDLE",
+            )
+        )
+        db.add(
+            Agent(
+                id=str(uuid.uuid4()),
+                company_id=workspace_b,
+                name="agent-b",
+                status="IDLE",
+            )
+        )
         db.commit()
 
     agents = AgentService(temporal_client=MagicMock())
@@ -136,14 +154,20 @@ async def test_agents_are_scoped_to_the_active_workspace(pg_session_factory):
 
 
 @pytest.mark.asyncio
-async def test_token_balance_and_ledger_do_not_leak_across_workspaces(pg_session_factory):
-    user_id, workspace_a, workspace_b = await _two_workspaces_for_one_user(pg_session_factory)
+async def test_token_balance_and_ledger_do_not_leak_across_workspaces(
+    pg_session_factory,
+):
+    user_id, workspace_a, workspace_b = await _two_workspaces_for_one_user(
+        pg_session_factory
+    )
 
     billing = BillingService()
     billing._session_factory = pg_session_factory
 
     adjust_resp = await billing.AdjustTokens(
-        billing_pb2.AdjustTokensRequest(company_id=str(workspace_a), amount=-20, reason="scan"),
+        billing_pb2.AdjustTokensRequest(
+            company_id=str(workspace_a), amount=-20, reason="scan"
+        ),
         _as(_identity(user_id, workspace_a)),
     )
     assert adjust_resp.balance == 80

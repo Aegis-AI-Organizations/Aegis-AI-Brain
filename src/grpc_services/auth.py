@@ -58,8 +58,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         """Generates a JWT Access Token valid for 15 minutes."""
         payload = {
             "sub": str(user.id),
-            "company_id": str(membership.company_id if membership else user.company_id) if (membership or user.company_id) else None,
-            "workspace_id": str(membership.company_id) if membership else (str(user.company_id) if user.company_id else None),
+            "company_id": str(membership.company_id if membership else user.company_id)
+            if (membership or user.company_id)
+            else None,
+            "workspace_id": str(membership.company_id)
+            if membership
+            else (str(user.company_id) if user.company_id else None),
             "email": user.email,
             "role": membership.role if membership else user.role,
             "iat": datetime.now(timezone.utc),
@@ -72,16 +76,24 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         return hashlib.sha256(token.encode()).hexdigest()
 
     def _active_membership(self, db, user):
-        memberships = db.query(WorkspaceMembership).filter(
-            WorkspaceMembership.user_id == user.id
-        ).all()
+        memberships = (
+            db.query(WorkspaceMembership)
+            .filter(WorkspaceMembership.user_id == user.id)
+            .all()
+        )
         if not memberships:
             return None
-        selected = next((m for m in memberships if m.company_id == user.company_id), None)
+        selected = next(
+            (m for m in memberships if m.company_id == user.company_id), None
+        )
         if selected:
             return selected
         selected = next(
-            (m for m in memberships if m.company.visibility == "private" and m.company.owner_id == user.id),
+            (
+                m
+                for m in memberships
+                if m.company.visibility == "private" and m.company.owner_id == user.id
+            ),
             None,
         )
         selected = selected or next(iter(memberships), None)
@@ -147,12 +159,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 db.add(company)
                 db.flush()
                 user.company_id = company.id
-                db.add(WorkspaceMembership(
-                    user_id=user.id, company_id=company.id, role=UserRole.owner
-                ))
-                db.add(TokenLedger(
-                    company_id=company.id, amount=100, reason="welcome"
-                ))
+                db.add(
+                    WorkspaceMembership(
+                        user_id=user.id, company_id=company.id, role=UserRole.owner
+                    )
+                )
+                db.add(TokenLedger(company_id=company.id, amount=100, reason="welcome"))
                 db.flush()
                 access_token, refresh_token = self._create_session_tokens(db, user)
                 db.commit()
@@ -168,7 +180,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 logger.exception("Database error during registration")
                 return None, AuthErrorCode.DB_ERROR
 
-    async def Register(self, request: auth_pb2.RegisterRequest, context) -> auth_pb2.RegisterResponse:
+    async def Register(
+        self, request: auth_pb2.RegisterRequest, context
+    ) -> auth_pb2.RegisterResponse:
         try:
             result, code = await asyncio.to_thread(self._register_db_sync, request)
         except Exception:
@@ -182,12 +196,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 AuthErrorCode.EMAIL_EXISTS: grpc.StatusCode.ALREADY_EXISTS,
             }.get(code, grpc.StatusCode.INTERNAL)
             context.set_code(status)
-            context.set_details({
-                AuthErrorCode.INVALID_INPUT: "Invalid registration details",
-                AuthErrorCode.EMAIL_EXISTS: "Email already registered",
-            }.get(code, "Internal registration error"))
+            context.set_details(
+                {
+                    AuthErrorCode.INVALID_INPUT: "Invalid registration details",
+                    AuthErrorCode.EMAIL_EXISTS: "Email already registered",
+                }.get(code, "Internal registration error")
+            )
             return auth_pb2.RegisterResponse()
-        return auth_pb2.RegisterResponse(access_token=result[0], refresh_token=result[1])
+        return auth_pb2.RegisterResponse(
+            access_token=result[0], refresh_token=result[1]
+        )
 
     def _login_db_sync(self, request: auth_pb2.LoginRequest):
         """Synchronous part of Login logic."""
@@ -234,7 +252,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         )
         if code != AuthErrorCode.SUCCESS:
             context.set_code(
-                grpc.StatusCode.INVALID_ARGUMENT if code == AuthErrorCode.INVALID_INPUT
+                grpc.StatusCode.INVALID_ARGUMENT
+                if code == AuthErrorCode.INVALID_INPUT
                 else grpc.StatusCode.PERMISSION_DENIED
             )
             return auth_pb2.SwitchWorkspaceResponse()

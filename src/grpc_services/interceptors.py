@@ -34,15 +34,29 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
         try:
             user_id = UUID(payload["sub"])
             company_id = UUID(payload["company_id"])
-            with (getattr(self, "_session_factory", None) or get_session_factory())() as db:
+            with (
+                getattr(self, "_session_factory", None) or get_session_factory()
+            )() as db:
                 user = db.get(User, user_id)
                 if not user or not user.is_active:
                     return None
-                if user.role in {
-                    UserRole.superadmin, UserRole.admin, UserRole.billing_aegis,
-                    UserRole.technicien, UserRole.support, UserRole.commercial,
-                } and user.company_id is None:
-                    return {"user_id": str(user_id), "company_id": str(company_id), "role": user.role.value}
+                if (
+                    user.role
+                    in {
+                        UserRole.superadmin,
+                        UserRole.admin,
+                        UserRole.billing_aegis,
+                        UserRole.technicien,
+                        UserRole.support,
+                        UserRole.commercial,
+                    }
+                    and user.company_id is None
+                ):
+                    return {
+                        "user_id": str(user_id),
+                        "company_id": str(company_id),
+                        "role": user.role.value,
+                    }
                 membership = db.get(WorkspaceMembership, (user_id, company_id))
                 if membership:
                     return {
@@ -125,7 +139,9 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                     payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
                     identity = None
                     if payload.get("sub") and payload.get("company_id"):
-                        identity = await asyncio.to_thread(self._resolve_identity, payload)
+                        identity = await asyncio.to_thread(
+                            self._resolve_identity, payload
+                        )
                     if identity:
                         verified_identity.set(identity)
                         is_authenticated = True

@@ -37,7 +37,9 @@ def upgrade() -> None:
         "workspace_memberships",
         sa.Column("user_id", sa.UUID(), nullable=False),
         sa.Column("company_id", sa.UUID(), nullable=False),
-        sa.Column("role", postgresql.ENUM(name="user_role", create_type=False), nullable=False),
+        sa.Column(
+            "role", postgresql.ENUM(name="user_role", create_type=False), nullable=False
+        ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["company_id"], ["companies.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("user_id", "company_id"),
@@ -52,7 +54,9 @@ def upgrade() -> None:
         sa.Column("id", sa.UUID(), primary_key=True),
         sa.Column("company_id", sa.UUID(), nullable=False),
         sa.Column("email", sa.String(255), nullable=False),
-        sa.Column("role", postgresql.ENUM(name="user_role", create_type=False), nullable=False),
+        sa.Column(
+            "role", postgresql.ENUM(name="user_role", create_type=False), nullable=False
+        ),
         sa.Column("token_hash", sa.String(255), nullable=False, unique=True),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("consumed_at", sa.DateTime(timezone=True)),
@@ -66,7 +70,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["company_id"], ["companies.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["invited_by"], ["users.id"], ondelete="CASCADE"),
     )
-    op.create_index("ix_workspace_invitations_company_id", "workspace_invitations", ["company_id"])
+    op.create_index(
+        "ix_workspace_invitations_company_id", "workspace_invitations", ["company_id"]
+    )
     connection = op.get_bind()
     connection.execute(
         sa.text(
@@ -134,9 +140,13 @@ def upgrade() -> None:
         sa.text("SELECT count(*) FROM companies WHERE owner_id IS NULL")
     ).scalar_one()
     pending = connection.execute(
-        sa.text("SELECT count(*) FROM users WHERE activation_status = 'pending_activation'")
+        sa.text(
+            "SELECT count(*) FROM users WHERE activation_status = 'pending_activation'"
+        )
     ).scalar_one()
-    print(f"workspace migration: {orphaned} ownerless companies, {pending} pending accounts, {len(missing)} new private workspaces")
+    print(
+        f"workspace migration: {orphaned} ownerless companies, {pending} pending accounts, {len(missing)} new private workspaces"
+    )
 
 
 def downgrade() -> None:
@@ -158,10 +168,16 @@ def downgrade() -> None:
         )
     ).scalar_one()
     if unsafe:
-        raise RuntimeError("Cannot downgrade: workspace memberships or names cannot be represented by the legacy schema")
-    op.drop_index("ix_workspace_invitations_company_id", table_name="workspace_invitations")
+        raise RuntimeError(
+            "Cannot downgrade: workspace memberships or names cannot be represented by the legacy schema"
+        )
+    op.drop_index(
+        "ix_workspace_invitations_company_id", table_name="workspace_invitations"
+    )
     op.drop_table("workspace_invitations")
-    op.drop_index("ix_workspace_memberships_company_id", table_name="workspace_memberships")
+    op.drop_index(
+        "ix_workspace_memberships_company_id", table_name="workspace_memberships"
+    )
     op.drop_table("workspace_memberships")
     op.create_unique_constraint("companies_name_key", "companies", ["name"])
     op.drop_constraint("ck_companies_visibility", "companies", type_="check")

@@ -69,7 +69,9 @@ async def test_create_company_success(company_service, mock_db):
                 if isinstance(call.args[0], WorkspaceMembership)
             )
             assert (membership.user_id, membership.company_id, membership.role) == (
-                owner_id, mock_company.id, UserRole.owner
+                owner_id,
+                mock_company.id,
+                UserRole.owner,
             )
 
 
@@ -267,7 +269,9 @@ async def test_onboard_company_success(company_service, mock_db):
             if isinstance(call.args[0], WorkspaceMembership)
         )
         assert (membership.user_id, membership.company_id, membership.role) == (
-            mock_owner.id, mock_company.id, UserRole.owner
+            mock_owner.id,
+            mock_company.id,
+            UserRole.owner,
         )
         assert invitation.token_hash != "aegis_inv_raw-token"
         assert invitation.expires_at is not None
@@ -598,7 +602,9 @@ async def test_owner_updates_tenant_user_role(company_service, mock_db):
         password_hash="hash",
         role=UserRole.viewer,
     )
-    membership = WorkspaceMembership(user_id=target_user_id, company_id=company_id, role=UserRole.viewer)
+    membership = WorkspaceMembership(
+        user_id=target_user_id, company_id=company_id, role=UserRole.viewer
+    )
     membership.user = target_user
     mock_db.get.return_value = membership
 
@@ -717,7 +723,9 @@ async def test_owner_deactivates_tenant_user(company_service, mock_db):
         password_hash="hash",
         role=UserRole.viewer,
     )
-    membership = WorkspaceMembership(user_id=target_user_id, company_id=company_id, role=UserRole.viewer)
+    membership = WorkspaceMembership(
+        user_id=target_user_id, company_id=company_id, role=UserRole.viewer
+    )
     membership.user = target_user
     mock_db.get.return_value = membership
     mock_db.query.return_value.filter.return_value.count.return_value = 1
@@ -758,7 +766,9 @@ async def test_owner_deactivates_another_owner(company_service, mock_db):
         password_hash="hash",
         role=UserRole.owner,
     )
-    membership = WorkspaceMembership(user_id=target_owner_id, company_id=company_id, role=UserRole.owner)
+    membership = WorkspaceMembership(
+        user_id=target_owner_id, company_id=company_id, role=UserRole.owner
+    )
     membership.user = target_owner
     mock_db.get.return_value = membership
 
@@ -800,7 +810,9 @@ async def test_superadmin_deactivates_company_owner_linked_by_owner_id(
         role=UserRole.owner,
         is_active=True,
     )
-    membership = WorkspaceMembership(user_id=target_owner_id, company_id=company_id, role=UserRole.owner)
+    membership = WorkspaceMembership(
+        user_id=target_owner_id, company_id=company_id, role=UserRole.owner
+    )
     membership.user = target_owner
     mock_db.get.return_value = membership
 
@@ -841,7 +853,9 @@ async def test_owner_reactivates_tenant_user(company_service, mock_db):
         role=UserRole.viewer,
         is_active=False,
     )
-    membership = WorkspaceMembership(user_id=target_user_id, company_id=company_id, role=UserRole.viewer)
+    membership = WorkspaceMembership(
+        user_id=target_user_id, company_id=company_id, role=UserRole.viewer
+    )
     membership.user = target_user
     mock_db.get.return_value = membership
     mock_db.query.return_value.filter.return_value.count.return_value = 1

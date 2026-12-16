@@ -11,6 +11,7 @@ from models.base import Base
 if TYPE_CHECKING:
     from models.user import User
     from models.agent import Agent
+    from models.workspace_membership import WorkspaceMembership
 
 
 class Company(Base):

@@ -4,6 +4,20 @@ on: workflow_call
 jobs:
   build_and_test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aegis_admin
+          POSTGRES_PASSWORD: ci-schema-test
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aegis_admin"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -17,6 +31,7 @@ jobs:
       - name: Run tests with coverage
         env:
           JWT_SECRET: ci-test-secret-at-workflow-level
+          BRAIN_SCHEMA_TEST_ADMIN_DSN: postgresql://aegis_admin:ci-schema-test@localhost:5432/postgres
         run: |
           if python -c "import pytest" &> /dev/null; then
             pytest --cov=src --cov-report=term-missing --cov-fail-under=80

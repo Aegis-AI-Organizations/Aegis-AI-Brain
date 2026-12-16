@@ -1,20 +1,24 @@
+from datetime import timedelta
+import uuid
+from unittest.mock import patch
+
 import pytest
+from temporalio import activity
+from temporalio.client import WorkflowFailureError
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
-from temporalio import activity
-from temporalio.exceptions import ApplicationError
-import uuid
 
-from workflows.pentest_workflow import PentestWorkflow
+from config import config as brain_config
 from workflows.graph_pentest_workflow import GraphDrivenPentestWorkflow
-
+from workflows.pentest_workflow import PentestWorkflow
 
 CREATED_SANDBOX_REQUESTS = []
 CREWAI_REQUESTS = []
 TARGETED_PENTEST_CALLS = []
 REPORT_REQUESTS = []
 CREWAI_REPORT_UPDATES = []
-TASK_QUEUE_POLLER_CHECKS = []
+HEARTBEAT_TIMEOUTS = {}
 
 
 @activity.defn(name="update_scan_status")
@@ -176,12 +180,21 @@ async def mock_build_sandbox_topology(
 async def mock_run_targeted_pentest(
     target_host: str, port: int, targets: list[dict]
 ) -> dict:
+    HEARTBEAT_TIMEOUTS["run_targeted_pentest"] = activity.info().heartbeat_timeout
     return {
         "status": "COMPLETED",
         "vulnerabilities": [
             {
                 "vuln_type": "SQLi",
+                "severity": "HIGH",
                 "target_endpoint": f"http://{target_host}:{port}{targets[0]['path']}",
+                "description": "Boolean-based SQLi.",
+                "evidences": [
+                    {
+                        "payload_used": "' OR '1'='1",
+                        "loot_data": {"tool": "sqli-probe", "status": "SUCCESS"},
+                    }
+                ],
             }
         ],
         "targets": targets,
@@ -201,11 +214,20 @@ async def mock_capture_run_targeted_pentest(
 
 @activity.defn(name="run_crew_pentest")
 async def mock_run_crew_pentest(payload: dict) -> dict:
+    HEARTBEAT_TIMEOUTS["run_crew_pentest"] = activity.info().heartbeat_timeout
     CREWAI_REQUESTS.append(payload)
     return {
         "status": "COMPLETED",
         "summary": "CrewAI mock completed",
-        "findings": [{"title": "SQLi confirmed", "severity": "HIGH"}],
+        "findings": [
+            {
+                "vuln_type": "SQL Injection (SQLi)",
+                "severity": "HIGH",
+                "target_endpoint": "http://sandbox/login",
+                "description": "Boolean-based blind SQLi confirmed by the crew.",
+                "confidence": "LIKELY",
+            }
+        ],
         "agent_trace": {"planner": "plan", "guider": "guide", "executor": "exec"},
         "final_report_markdown": "# CrewAI Pentest Report\n\n- SQLi confirmed",
     }
@@ -223,18 +245,6 @@ async def mock_update_scan_crew_report(
         }
     )
     return f"Successfully updated CrewAI report for scan {scan_id}"
-
-
-@activity.defn(name="check_task_queue_pollers")
-async def mock_check_task_queue_pollers(task_queue: str) -> bool:
-    TASK_QUEUE_POLLER_CHECKS.append(task_queue)
-    return True
-
-
-@activity.defn(name="check_task_queue_pollers")
-async def mock_check_task_queue_pollers_unavailable(task_queue: str) -> bool:
-    TASK_QUEUE_POLLER_CHECKS.append(task_queue)
-    return False
 
 
 @activity.defn(name="run_crew_pentest")
@@ -357,7 +367,6 @@ async def test_pentest_workflow_failure():
 async def test_graph_driven_pentest_workflow_success():
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -365,7 +374,6 @@ async def test_graph_driven_pentest_workflow_success():
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -411,7 +419,6 @@ async def test_graph_driven_pentest_workflow_success():
                             "allow_patch_apply": False,
                             "allow_pr_create": False,
                         }
-                        assert TASK_QUEUE_POLLER_CHECKS[-1] == "CREWAI_TASK_QUEUE"
                         assert CREWAI_REPORT_UPDATES[-1]["scan_id"] == scan_id
                         assert (
                             '"status":"COMPLETED"'
@@ -420,13 +427,36 @@ async def test_graph_driven_pentest_workflow_success():
                         assert CREWAI_REPORT_UPDATES[-1][
                             "crew_report_markdown"
                         ].startswith("# CrewAI Pentest Report")
+                        reported = REPORT_REQUESTS[-1]["vulnerabilities"]
+                        crew_vulnerabilities = [
+                            v for v in reported if v["source"] == "agent-crew"
+                        ]
+                        worker_vulnerabilities = [
+                            v for v in reported if v["source"] == "worker-pentest"
+                        ]
+                        assert len(crew_vulnerabilities) == 1
+                        assert (
+                            crew_vulnerabilities[0]["vuln_type"]
+                            == "SQL Injection (SQLi)"
+                        )
+                        assert (
+                            crew_vulnerabilities[0]["target_endpoint"]
+                            == "http://sandbox/login"
+                        )
+                        # No tool evidence: the crew's claim stays unverified.
+                        assert crew_vulnerabilities[0]["proof_level"] == "unverified"
+                        assert crew_vulnerabilities[0]["evidences"] == []
+                        assert crew_vulnerabilities[0]["confidence"] == "LIKELY"
+                        assert len(worker_vulnerabilities) == 1
+                        assert worker_vulnerabilities[0]["proof_level"] == "detected"
 
 
 @pytest.mark.asyncio
-async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_pollers():
+async def test_graph_driven_pentest_workflow_degrades_crewai_when_no_worker_takes_the_task(
+    short_crew_schedule_to_start,
+):
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -434,7 +464,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers_unavailable,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -470,7 +499,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
         f"Graph-driven scan {scan_id} on target nginx:latest successfully completed"
         in result
     )
-    assert TASK_QUEUE_POLLER_CHECKS[-1] == "CREWAI_TASK_QUEUE"
     assert CREWAI_REQUESTS == []
     assert CREWAI_REPORT_UPDATES[-1]["scan_id"] == scan_id
     assert '"status":"FAILED"' in CREWAI_REPORT_UPDATES[-1]["crew_report_json"]
@@ -481,7 +509,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
 async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_failed():
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -489,7 +516,6 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -537,6 +563,132 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
     assert CREWAI_REPORT_UPDATES[-1]["crew_report_markdown"] == ""
 
 
+@pytest.fixture
+def short_crew_schedule_to_start():
+    # The time-skipping test server does not fast-forward schedule-to-start
+    # timeouts on a queue with no poller, so keep the real wait short.
+    previous = brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS
+    brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS = 2
+    try:
+        yield
+    finally:
+        brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS = previous
+
+
+@pytest.fixture
+def crewai_required():
+    previous = brain_config.CREWAI_REQUIRED
+    brain_config.CREWAI_REQUIRED = True
+    try:
+        yield
+    finally:
+        brain_config.CREWAI_REQUIRED = previous
+
+
+@pytest.mark.asyncio
+async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_worker(
+    crewai_required,
+    short_crew_schedule_to_start,
+):
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue="TEST_QUEUE_GRAPH_STRICT_NO_CREW",
+            workflows=[GraphDrivenPentestWorkflow],
+            activities=[
+                mock_update_scan_status,
+                mock_update_scan_crew_report,
+                mock_save_vulnerabilities,
+                mock_generate_and_store_pdf_report,
+                mock_seed_target_databases,
+                mock_download_minio_artifact,
+                mock_identify_attack_targets,
+                mock_build_sandbox_topology,
+            ],
+        ):
+            async with Worker(
+                env.client,
+                task_queue="DEPLOYER_TASK_QUEUE",
+                activities=[
+                    mock_create_sandbox,
+                    mock_destroy_sandbox,
+                    mock_seed_target_databases,
+                ],
+            ):
+                async with Worker(
+                    env.client,
+                    task_queue="PENTEST_TASK_QUEUE",
+                    activities=[mock_run_targeted_pentest],
+                ):
+                    scan_id = str(uuid.uuid4())
+                    with pytest.raises(WorkflowFailureError) as exc_info:
+                        await env.client.execute_workflow(
+                            GraphDrivenPentestWorkflow.run,
+                            args=[scan_id, "nginx:latest", "company-1"],
+                            id=f"test-graph-pentest-strict-no-crew-{scan_id}",
+                            task_queue="TEST_QUEUE_GRAPH_STRICT_NO_CREW",
+                        )
+
+    cause = exc_info.value.cause
+    assert isinstance(cause, ApplicationError)
+    assert cause.type == "CrewAIRequiredError"
+
+
+@pytest.mark.asyncio
+async def test_graph_driven_workflow_fails_scan_when_crew_required_and_crew_failed(
+    crewai_required,
+):
+    CREWAI_REQUESTS.clear()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue="TEST_QUEUE_GRAPH_STRICT_CREW_FAILED",
+            workflows=[GraphDrivenPentestWorkflow],
+            activities=[
+                mock_update_scan_status,
+                mock_update_scan_crew_report,
+                mock_save_vulnerabilities,
+                mock_generate_and_store_pdf_report,
+                mock_seed_target_databases,
+                mock_download_minio_artifact,
+                mock_identify_attack_targets,
+                mock_build_sandbox_topology,
+            ],
+        ):
+            async with Worker(
+                env.client,
+                task_queue="DEPLOYER_TASK_QUEUE",
+                activities=[
+                    mock_create_sandbox,
+                    mock_destroy_sandbox,
+                    mock_seed_target_databases,
+                ],
+            ):
+                async with Worker(
+                    env.client,
+                    task_queue="PENTEST_TASK_QUEUE",
+                    activities=[mock_run_targeted_pentest],
+                ):
+                    async with Worker(
+                        env.client,
+                        task_queue="CREWAI_TASK_QUEUE",
+                        activities=[mock_run_crew_pentest_failed],
+                    ):
+                        scan_id = str(uuid.uuid4())
+                        with pytest.raises(WorkflowFailureError) as exc_info:
+                            await env.client.execute_workflow(
+                                GraphDrivenPentestWorkflow.run,
+                                args=[scan_id, "nginx:latest", "company-1"],
+                                id=f"test-graph-pentest-strict-crew-failed-{scan_id}",
+                                task_queue="TEST_QUEUE_GRAPH_STRICT_CREW_FAILED",
+                            )
+
+    assert CREWAI_REQUESTS[-1]["scan_id"] == scan_id
+    cause = exc_info.value.cause
+    assert isinstance(cause, ApplicationError)
+    assert cause.type == "CrewAIRequiredError"
+
+
 def test_graph_driven_workflow_extracts_crewai_markdown_for_report_generation():
     crew_report = {
         "status": "COMPLETED",
@@ -548,6 +700,202 @@ def test_graph_driven_workflow_extracts_crewai_markdown_for_report_generation():
         GraphDrivenPentestWorkflow._extract_crew_report_markdown(crew_report)
         == "# CrewAI Evidence\n\n- SQLi confirmed by agent trace"
     )
+
+
+def _ingest(report, crew_report):
+    with patch("workflows.graph_pentest_workflow.workflow.logger") as logger:
+        findings = GraphDrivenPentestWorkflow._ingest_findings(
+            "scan-1", report, crew_report
+        )
+    return findings, logger
+
+
+def test_ingest_findings_validates_and_merges_both_producers():
+    report = {
+        "vulnerabilities": [
+            {
+                "vuln_type": "SQL Injection (SQLi)",
+                "severity": "CRITICAL",
+                "target_endpoint": "http://sandbox/login",
+                "description": "Flag extracted.",
+                "evidences": [
+                    {
+                        "payload_used": "' UNION SELECT secret FROM users--",
+                        "loot_data": {
+                            "status": "SUCCESS",
+                            "seed_flag_extracted": True,
+                            "exfiltration": {"proof_marker": "aegis-flag-1234"},
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+    crew_report = {
+        "findings": [
+            {
+                "vuln_type": "SQL Injection (SQLi)",
+                "severity": "HIGH",
+                "target_endpoint": "http://sandbox/login",
+                "description": "Crew saw the same injection.",
+                "proof_level": "detected",
+                "evidences": [
+                    {
+                        "payload_used": "GET http://sandbox/login?q='",
+                        "loot_data": {
+                            "tool": "Verify Network Service Endpoint",
+                            "status": "SUCCESS",
+                            "response_excerpt": "syntax error at or near",
+                        },
+                    }
+                ],
+            },
+            {
+                "vuln_type": "Exposed configuration file",
+                "severity": "MEDIUM",
+                "target_endpoint": "http://sandbox/.env",
+                "description": "Claimed without tool output.",
+                "proof_level": "detected",
+                "evidences": [],
+            },
+        ]
+    }
+
+    findings, _ = _ingest(report, crew_report)
+
+    assert len(findings) == 2
+    sqli, exposed = findings
+    assert sqli["source"] == "worker-pentest"
+    assert sqli["proof_level"] == "exploited"
+    assert [e["payload_used"] for e in sqli["evidences"]] == [
+        "' UNION SELECT secret FROM users--",
+        "GET http://sandbox/login?q='",
+    ]
+    assert exposed["source"] == "agent-crew"
+    assert exposed["proof_level"] == "unverified"
+
+
+def test_ingest_findings_fills_in_remediation_when_producer_omitted_it():
+    report = {
+        "vulnerabilities": [
+            {
+                "vuln_type": "SQL Injection (SQLi)",
+                "severity": "CRITICAL",
+                "target_endpoint": "http://sandbox/login",
+                "description": "desc",
+                "evidences": [
+                    {"payload_used": "'", "loot_data": {"status": "SUCCESS"}}
+                ],
+            }
+        ]
+    }
+
+    [finding], _ = _ingest(report, None)
+
+    assert finding["remediation"] != ""
+
+
+def test_ingest_findings_enriches_explicitly_empty_remediation():
+    report = {
+        "vulnerabilities": [
+            {
+                "vuln_type": "SQL Injection (SQLi)",
+                "severity": "CRITICAL",
+                "target_endpoint": "http://sandbox/login",
+                "description": "desc",
+                "remediation": "",
+                "evidences": [
+                    {"payload_used": "'", "loot_data": {"status": "SUCCESS"}}
+                ],
+            }
+        ]
+    }
+
+    [finding], _ = _ingest(report, None)
+
+    assert finding["remediation"] != ""
+
+
+def test_ingest_findings_keeps_producer_supplied_remediation():
+    crew_report = {
+        "findings": [
+            {
+                "vuln_type": "SQL Injection (SQLi)",
+                "severity": "CRITICAL",
+                "target_endpoint": "http://sandbox/login",
+                "description": "desc",
+                "remediation": "Agent-Crew's specific guidance for this finding.",
+                "evidences": [
+                    {
+                        "payload_used": "'",
+                        "loot_data": {
+                            "status": "SUCCESS",
+                            "response_excerpt": "error",
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+
+    [finding], _ = _ingest(None, crew_report)
+
+    assert finding["remediation"] == "Agent-Crew's specific guidance for this finding."
+
+
+def test_ingest_findings_leaves_remediation_empty_for_unmatched_vuln_type():
+    report = {
+        "vulnerabilities": [
+            {
+                "vuln_type": "Known CVE (template-matched)",
+                "severity": "HIGH",
+                "target_endpoint": "http://sandbox/",
+                "description": "desc",
+                "evidences": [
+                    {"payload_used": "nuclei", "loot_data": {"status": "SUCCESS"}}
+                ],
+            }
+        ]
+    }
+
+    [finding], _ = _ingest(report, None)
+
+    assert finding["remediation"] == ""
+
+
+def test_ingest_findings_logs_and_drops_non_conforming_findings():
+    crew_report = {
+        "findings": [
+            {
+                "vuln_type": "XSS",
+                "severity": "High",
+                "target_endpoint": "http://sandbox/",
+                "description": "Wrong severity casing.",
+            },
+            "not-a-dict",
+        ]
+    }
+
+    findings, logger = _ingest(None, crew_report)
+
+    assert findings == []
+    assert logger.warning.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "crew_report",
+    [
+        None,
+        {},
+        {"findings": None},
+        {"findings": "not-a-list"},
+    ],
+)
+def test_ingest_findings_handles_missing_or_malformed_crew_report(crew_report):
+    findings, logger = _ingest({"vulnerabilities": []}, crew_report)
+
+    assert findings == []
+    logger.warning.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -681,8 +1029,44 @@ def test_graph_driven_workflow_builds_failed_crew_report_from_error():
     }
 
 
-def test_graph_driven_workflow_crewai_schedule_to_start_timeout_is_short():
-    assert GraphDrivenPentestWorkflow.CREWAI_SCHEDULE_TO_START_TIMEOUT == 30
+def test_graph_driven_workflow_crewai_schedule_to_start_timeout_covers_cold_ollama():
+    # Must cover KEDA scaling crewai-worker from zero, and be overridable via env.
+    assert brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS >= 300
+
+
+def test_graph_driven_workflow_is_best_effort_on_crew_by_default():
+    # Default policy: a missing/failed crew must not fail the scan.
+    assert brain_config.CREWAI_REQUIRED is False
+
+
+@pytest.mark.asyncio
+async def test_build_sandbox_request_sets_jvm_resource_profile_for_cve_2017_5638():
+    workflow_instance = GraphDrivenPentestWorkflow()
+
+    sandbox_request = await workflow_instance._build_sandbox_request(
+        scan_id="scan-1",
+        target_image="aegis-cve-2017-5638:latest",
+        company_id="company-1",
+        selected_target_ids=None,
+        attack_targets=[],
+    )
+
+    assert sandbox_request["resource_profile"] == "jvm"
+
+
+@pytest.mark.asyncio
+async def test_build_sandbox_request_omits_resource_profile_for_other_targets():
+    workflow_instance = GraphDrivenPentestWorkflow()
+
+    sandbox_request = await workflow_instance._build_sandbox_request(
+        scan_id="scan-1",
+        target_image="docker-vuln-sqli:latest",
+        company_id="company-1",
+        selected_target_ids=None,
+        attack_targets=[],
+    )
+
+    assert "resource_profile" not in sandbox_request
 
 
 @pytest.mark.asyncio
@@ -703,7 +1087,6 @@ async def test_graph_driven_workflow_downloads_minio_artifact_before_deploying()
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
                 mock_build_sandbox_topology,
-                mock_check_task_queue_pollers,
             ],
         ):
             async with Worker(
@@ -904,3 +1287,16 @@ def test_graph_driven_workflow_deprioritizes_observability_endpoint():
         workflow._select_preferred_endpoint_workload(topology, attack_targets)
         == "backrest-vm-epitech"
     )
+
+
+@pytest.mark.asyncio
+async def test_long_running_activities_declare_a_heartbeat_timeout():
+    # Without a heartbeat_timeout, a worker dying mid-attack leaves the scan
+    # stuck until schedule_to_close (30 min).
+    HEARTBEAT_TIMEOUTS.clear()
+    await test_graph_driven_pentest_workflow_success()
+
+    for name in ("run_targeted_pentest", "run_crew_pentest"):
+        timeout = HEARTBEAT_TIMEOUTS[name]
+        assert timeout is not None, name
+        assert timedelta(seconds=30) <= timeout <= timedelta(minutes=5), name

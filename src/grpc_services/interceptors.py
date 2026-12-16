@@ -1,8 +1,13 @@
+import asyncio
 import grpc
 import jwt
 import logging
+from uuid import UUID
 from config.config import JWT_SECRET
+from config.db import get_session_factory
 from grpc_services.utils import verified_identity
+from models.user import User, UserRole
+from models.workspace_membership import WorkspaceMembership
 
 logger = logging.getLogger("aegis_brain_auth")
 
@@ -11,6 +16,7 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
     """gRPC interceptor for JWT validation and verified identity injection."""
 
     _PUBLIC_METHODS = {
+        "/aegis.v2.AuthService/Register",
         "/aegis.v2.AuthService/Login",
         "/aegis.v2.AuthService/Refresh",
         "/aegis.v2.AuthService/Logout",
@@ -23,6 +29,44 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
         "/aegis.v2.AgentService/GetUploadLink",
         "/aegis.v2.AgentService/VerifyAgentSecret",
     }
+
+    def _resolve_identity(self, payload):
+        try:
+            user_id = UUID(payload["sub"])
+            company_id = UUID(payload["company_id"])
+            with (
+                getattr(self, "_session_factory", None) or get_session_factory()
+            )() as db:
+                user = db.get(User, user_id)
+                if not user or not user.is_active:
+                    return None
+                if (
+                    user.role
+                    in {
+                        UserRole.superadmin,
+                        UserRole.admin,
+                        UserRole.billing_aegis,
+                        UserRole.technicien,
+                        UserRole.support,
+                        UserRole.commercial,
+                    }
+                    and user.company_id is None
+                ):
+                    return {
+                        "user_id": str(user_id),
+                        "company_id": str(company_id),
+                        "role": user.role.value,
+                    }
+                membership = db.get(WorkspaceMembership, (user_id, company_id))
+                if membership:
+                    return {
+                        "user_id": str(user_id),
+                        "company_id": str(company_id),
+                        "role": membership.role.value,
+                    }
+        except (KeyError, ValueError, TypeError):
+            return None
+        return None
 
     @staticmethod
     def _unauthenticated_abort_message():
@@ -93,12 +137,12 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
             if token:
                 try:
                     payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-                    identity = {
-                        "user_id": payload.get("sub"),
-                        "company_id": payload.get("company_id"),
-                        "role": payload.get("role"),
-                    }
-                    if identity["user_id"] and identity["company_id"]:
+                    identity = None
+                    if payload.get("sub") and payload.get("company_id"):
+                        identity = await asyncio.to_thread(
+                            self._resolve_identity, payload
+                        )
+                    if identity:
                         verified_identity.set(identity)
                         is_authenticated = True
                         logger.debug(
@@ -110,6 +154,8 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                     logger.warning("Expired JWT token received.")
                 except jwt.InvalidTokenError as e:
                     logger.warning(f"Invalid JWT token received: {e}")
+                except Exception:
+                    logger.exception("Failed to verify workspace membership")
 
         handler = await continuation(handler_call_details)
         if handler is None:

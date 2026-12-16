@@ -87,7 +87,7 @@ def test_company_user_relationships(db_session: Session):
     db_session.refresh(owner)
 
     assert company.owner_id == owner.id
-    assert owner.owned_company == company
+    assert owner.owned_company == [company]
 
     assert len(company.members) == 2
     assert owner in company.members

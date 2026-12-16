@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 from config.config import (
     AEGIS_EMAIL_API_KEY,
     AEGIS_EMAIL_API_URL,
+    SMTP_FROM_EMAIL,
     SMTP_HOST,
     SMTP_PASSWORD,
     SMTP_PORT,
@@ -132,7 +133,9 @@ class ProductionEmailService(EmailService):
 def create_email_service(env: str | None = None) -> EmailService:
     normalized_env = (env or os.getenv("ENV", "")).lower()
     if AEGIS_EMAIL_API_KEY:
-        return ProductionEmailService(api_key=AEGIS_EMAIL_API_KEY)
+        return ProductionEmailService(
+            api_key=AEGIS_EMAIL_API_KEY, from_email=SMTP_FROM_EMAIL
+        )
     if normalized_env == "production":
         raise RuntimeError("AEGIS_EMAIL_API_KEY must be configured in production")
 
@@ -142,4 +145,5 @@ def create_email_service(env: str | None = None) -> EmailService:
         username=SMTP_USERNAME,
         password=SMTP_PASSWORD,
         use_tls=SMTP_USE_TLS,
+        from_email=SMTP_FROM_EMAIL,
     )

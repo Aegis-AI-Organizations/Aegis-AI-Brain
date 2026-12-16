@@ -1,34 +1,45 @@
-# Le Brain Aegis AI (Orchestrateur)
+# Le Brain Aegis AI (orchestrateur)
 
-Le "Cerveau" est l'orchestrateur asynchrone principal de l'écosystème Aegis. Conçu en Python robuste via le client PostgreSQL synchrone `psycopg` et `temporalio`, il reçoit les ordres d'audit de sécurité massifs en gRPC et coordonne une armée de 'workers' à travers des Workflows Temporal.
+Le Brain est l'orchestrateur de la plateforme Aegis. Il sert du gRPC à la Gateway, persiste l'état dans PostgreSQL et pilote la flotte de workers via des workflows Temporal.
 
 ## Architecture (MVP v2)
-Dans la version 2 du framework, le Brain assume **le rôle exclusif** de commandeur de système :
-1. **Couche gRPC Serveur (`aegis.v2`)** : Écoute sans répit les impulsions relais provenant de l'API Gateway.
-2. **Client PostgreSQL (`psycopg`)** : Consigne l'état des scans, gère la génération des UUID, accumule les vulnérabilités trouvées en temps réel.
-3. **Client Temporal** : Lance les workflows asynchrones distribués à destination de la grille de microservices workers (`pentest-worker`, `ingest-worker`, etc.).
 
-## Panorama des Workflows Temporal
+1. **Serveur gRPC (`aegis.v2`)** : reçoit les requêtes de l'API Gateway.
+2. **PostgreSQL** : persiste scans, vulnérabilités, preuves, utilisateurs et facturation.
+3. **Client Temporal** : lance les workflows sur `BRAIN_TASK_QUEUE` ; les workers interrogent leurs propres queues.
 
-### 1. `PentestWorkflow`
-Le workflow le plus critique d'Aegis. Une fois éveillé par `StartScan`, le Brain décline ses étapes tactiques :
+## Workflow de scan
 
-- **`CreateSandbox` (Worker Deployer)** : Demande de façon asynchrone au worker Go dédié de créer le namespace de bac à sable (`aegis-war-room-{scan_id}`) et d'y exposer l'image cible.
-- **`run_pentest` (Pentest Worker)** : Simultanément, la commande de déploiement pousse le worker défensif à arroser de payloads la cible. Le worker expédie les objets `Evidences` au fil de l'eau dans l'historique Temporal.
-- **`DestroySandbox` (Worker Deployer)** : Demande de façon asynchrone au worker Go dédié de supprimer le namespace de bac à sable après l'attaque.
+`StartScan` lance `GraphDrivenPentestWorkflow` (l'ancien `PentestWorkflow` existe aussi). La sandbox est **provisionnée avant** les attaques, pas en parallèle :
 
-## Flux Métier (Workflows de Service)
+1. Sélection des cibles depuis la topologie Neo4j, construction de la topologie et des descripteurs de sandbox.
+2. `CreateSandbox` sur le Deployer (`aegis-war-room-<scan_id>`), puis `SeedTargetDatabases` pour les cibles PostgreSQL.
+3. Contrôles déterministes sur le worker Pentest (`run_targeted_pentest`).
+4. Agent Crew (`run_crew_pentest`) pour la planification et le rapport.
+5. Validation et déduplication des preuves, enregistrement des vulnérabilités, ajout du texte de remédiation, persistance du rapport PDF.
+6. Nettoyage par `DestroySandbox`.
 
-### 1. Onboarding Client Post-Paiement (MVP)
-L'onboarding est géré par les administrateurs Aegis après paiement. Il crée le tenant client et prépare le compte owner, mais le owner reste inactif tant que l'invitation première connexion n'a pas été utilisée.
+| Service | Queue | Travail enregistré |
+| --- | --- | --- |
+| Brain | `BRAIN_TASK_QUEUE` | Les deux workflows de scan et les activités propres au Brain |
+| Pentest | `PENTEST_TASK_QUEUE` (ou `GRAPH_PENTEST_TASK_QUEUE`) | `run_pentest`, `run_targeted_pentest` |
+| Crew | `CREWAI_TASK_QUEUE` | `run_crew_pentest` |
+| Deployer | `DEPLOYER_TASK_QUEUE` | `CreateSandbox`, `DestroySandbox`, `SeedTargetDatabases` |
+| Ingest | `INGEST_TASK_QUEUE` (fixe) | `IngestTopologyWorkflow` |
 
-1.  **Requête gRPC** : L'API Gateway appelle `OnboardCompany`.
-2.  **Création de l'Entité** : Le `CompanyService` crée l'enregistrement `Company` en base de données.
-3.  **Initialisation du Propriétaire** : L'utilisateur "Owner" est créé, lié à l'entreprise, marqué inactif et placé en statut `pending_activation`.
-4.  **Création de l'Invitation** : Un token d'invitation première connexion à usage unique (`aegis_inv_...`) est généré, hashé en base PostgreSQL, stocké avec une date d'expiration puis envoyé par email.
-5.  **Réponse d'Onboarding** : Le système retourne les identifiants de l'entreprise et du owner. Il ne retourne ni identifiants owner, ni token de déploiement clair.
-6.  **Activation du Owner** : L'API Gateway appelle `AuthService.SetupPassword` avec le token d'invitation et le nouveau mot de passe. Le Brain vérifie que l'invitation est valide, non utilisée et non expirée, hash le mot de passe, active le owner, marque l'invitation comme utilisée et crée les tokens de session initiaux.
-7.  **Remise du Token Agent** : Pendant l'activation, le Brain génère le token de déploiement initial `ag_`, stocke uniquement son hash et retourne le token clair une seule fois.
+`CREWAI_REQUIRED` vaut false par défaut. Même à true, `COMPLETED` ne prouve pas une vraie exécution de modèle : le Crew renvoie `COMPLETED` avec un code d'erreur de repli lorsqu'Ollama est injoignable. Inspectez `error_code` et le contenu du rapport en plus du statut.
 
-## Périmètre Zero Trust
-Le Brain tourne dans l'enclave aveugle `aegis-system`. Protégé par les contraintes réseaux de Cilium, il reste **le seul et unique composant** formellement apte à adresser la base de données `aegis-postgres-mvp`.
+## Onboarding client après paiement (MVP)
+
+Les administrateurs onboardent un client après paiement. Le owner reste inactif tant que l'invitation n'est pas utilisée.
+
+1. La Gateway appelle `OnboardCompany` ; admin et superadmin sont les rôles pouvant l'utiliser via la Gateway.
+2. L'enregistrement `Company` et un owner inactif en `pending_activation` sont créés.
+3. Un token d'invitation à usage unique (préfixe `aegis_inv_`) est haché, stocké avec une expiration de 72 heures et envoyé par e-mail lorsque l'envoi est activé et configuré ; la livraison est au mieux.
+4. La réponse renvoie les identifiants de l'entreprise et du owner, pas d'identifiants ni de token de déploiement.
+5. `SetupPassword` valide l'invitation non utilisée et non expirée, active le owner et crée les tokens de session.
+6. Pendant l'activation, Brain génère le token de déploiement initial `ag_`, ne stocke que son hash et renvoie la valeur en clair une seule fois.
+
+## Périmètre d'accès réseau
+
+Brain tourne dans `aegis-system`. Les composants pouvant joindre PostgreSQL sont déclarés dans des network policies qui autorisent la Gateway, Brain et Temporal ; leur application dépend du cluster. Voir les [network policies](../Infra/cilium-network.md).

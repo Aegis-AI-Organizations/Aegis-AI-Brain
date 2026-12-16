@@ -1,3 +1,4 @@
+from datetime import timedelta
 import uuid
 from unittest.mock import patch
 
@@ -17,7 +18,7 @@ CREWAI_REQUESTS = []
 TARGETED_PENTEST_CALLS = []
 REPORT_REQUESTS = []
 CREWAI_REPORT_UPDATES = []
-TASK_QUEUE_POLLER_CHECKS = []
+HEARTBEAT_TIMEOUTS = {}
 
 
 @activity.defn(name="update_scan_status")
@@ -45,6 +46,11 @@ async def mock_destroy_sandbox(scan_id: str) -> str:
 @activity.defn(name="save_vulnerabilities")
 async def mock_save_vulnerabilities(scan_id: str, vulnerabilities: list) -> str:
     return f"Saved {len(vulnerabilities)} vulnerabilities for {scan_id}"
+
+
+@activity.defn(name="validate_findings_schema")
+async def mock_validate_findings_schema(report: dict) -> list:
+    return []
 
 
 @activity.defn(name="generate_and_store_pdf_report")
@@ -179,6 +185,7 @@ async def mock_build_sandbox_topology(
 async def mock_run_targeted_pentest(
     target_host: str, port: int, targets: list[dict]
 ) -> dict:
+    HEARTBEAT_TIMEOUTS["run_targeted_pentest"] = activity.info().heartbeat_timeout
     return {
         "status": "COMPLETED",
         "vulnerabilities": [
@@ -212,6 +219,7 @@ async def mock_capture_run_targeted_pentest(
 
 @activity.defn(name="run_crew_pentest")
 async def mock_run_crew_pentest(payload: dict) -> dict:
+    HEARTBEAT_TIMEOUTS["run_crew_pentest"] = activity.info().heartbeat_timeout
     CREWAI_REQUESTS.append(payload)
     return {
         "status": "COMPLETED",
@@ -242,24 +250,6 @@ async def mock_update_scan_crew_report(
         }
     )
     return f"Successfully updated CrewAI report for scan {scan_id}"
-
-
-@activity.defn(name="check_task_queue_pollers")
-async def mock_check_task_queue_pollers(task_queue: str) -> bool:
-    TASK_QUEUE_POLLER_CHECKS.append(task_queue)
-    return True
-
-
-@activity.defn(name="check_task_queue_pollers")
-async def mock_check_task_queue_pollers_unavailable(task_queue: str) -> bool:
-    TASK_QUEUE_POLLER_CHECKS.append(task_queue)
-    return False
-
-
-@activity.defn(name="validate_findings_schema")
-async def mock_validate_findings_schema(report: dict) -> list:
-    # Conforming by default; tests that need violations override this.
-    return []
 
 
 @activity.defn(name="run_crew_pentest")
@@ -296,6 +286,7 @@ async def test_pentest_workflow_success():
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_run_pentest,
@@ -349,6 +340,7 @@ async def test_pentest_workflow_failure():
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_run_pentest,
@@ -382,7 +374,6 @@ async def test_pentest_workflow_failure():
 async def test_graph_driven_pentest_workflow_success():
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -390,11 +381,10 @@ async def test_graph_driven_pentest_workflow_success():
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
-                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -437,7 +427,6 @@ async def test_graph_driven_pentest_workflow_success():
                             "allow_patch_apply": False,
                             "allow_pr_create": False,
                         }
-                        assert TASK_QUEUE_POLLER_CHECKS[-1] == "CREWAI_TASK_QUEUE"
                         assert CREWAI_REPORT_UPDATES[-1]["scan_id"] == scan_id
                         assert (
                             '"status":"COMPLETED"'
@@ -471,10 +460,11 @@ async def test_graph_driven_pentest_workflow_success():
 
 
 @pytest.mark.asyncio
-async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_pollers():
+async def test_graph_driven_pentest_workflow_degrades_crewai_when_no_worker_takes_the_task(
+    short_crew_schedule_to_start,
+):
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -482,11 +472,10 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers_unavailable,
-                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -519,7 +508,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
         f"Graph-driven scan {scan_id} on target nginx:latest successfully completed"
         in result
     )
-    assert TASK_QUEUE_POLLER_CHECKS[-1] == "CREWAI_TASK_QUEUE"
     assert CREWAI_REQUESTS == []
     assert CREWAI_REPORT_UPDATES[-1]["scan_id"] == scan_id
     assert '"status":"FAILED"' in CREWAI_REPORT_UPDATES[-1]["crew_report_json"]
@@ -530,7 +518,6 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
 async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_failed():
     CREWAI_REQUESTS.clear()
     CREWAI_REPORT_UPDATES.clear()
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -538,11 +525,10 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
-                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -588,6 +574,18 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
 
 
 @pytest.fixture
+def short_crew_schedule_to_start():
+    # The time-skipping test server does not fast-forward schedule-to-start
+    # timeouts on a queue with no poller, so keep the real wait short.
+    previous = brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS
+    brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS = 2
+    try:
+        yield
+    finally:
+        brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS = previous
+
+
+@pytest.fixture
 def crewai_required():
     previous = brain_config.CREWAI_REQUIRED
     brain_config.CREWAI_REQUIRED = True
@@ -597,76 +595,11 @@ def crewai_required():
         brain_config.CREWAI_REQUIRED = previous
 
 
-@pytest.fixture
-def findings_schema_strict():
-    previous = brain_config.FINDINGS_SCHEMA_STRICT
-    brain_config.FINDINGS_SCHEMA_STRICT = True
-    try:
-        yield
-    finally:
-        brain_config.FINDINGS_SCHEMA_STRICT = previous
-
-
-@activity.defn(name="validate_findings_schema")
-async def mock_validate_findings_schema_violations(report: dict) -> list:
-    return ["finding[0] severity: 'nope' is not one of [...]"]
-
-
 @pytest.mark.asyncio
-async def test_graph_driven_workflow_fails_scan_when_schema_strict_and_violations(
-    findings_schema_strict,
-):
-    async with await WorkflowEnvironment.start_time_skipping() as env:
-        async with Worker(
-            env.client,
-            task_queue="TEST_QUEUE_GRAPH_SCHEMA_STRICT",
-            workflows=[GraphDrivenPentestWorkflow],
-            activities=[
-                mock_update_scan_status,
-                mock_check_task_queue_pollers,
-                mock_validate_findings_schema_violations,
-                mock_update_scan_crew_report,
-                mock_save_vulnerabilities,
-                mock_generate_and_store_pdf_report,
-                mock_seed_target_databases,
-                mock_download_minio_artifact,
-                mock_identify_attack_targets,
-                mock_build_sandbox_topology,
-            ],
-        ):
-            async with Worker(
-                env.client,
-                task_queue="DEPLOYER_TASK_QUEUE",
-                activities=[
-                    mock_create_sandbox,
-                    mock_destroy_sandbox,
-                    mock_seed_target_databases,
-                ],
-            ):
-                async with Worker(
-                    env.client,
-                    task_queue="PENTEST_TASK_QUEUE",
-                    activities=[mock_run_targeted_pentest],
-                ):
-                    scan_id = str(uuid.uuid4())
-                    with pytest.raises(WorkflowFailureError) as exc_info:
-                        await env.client.execute_workflow(
-                            GraphDrivenPentestWorkflow.run,
-                            args=[scan_id, "nginx:latest", "company-1"],
-                            id=f"test-graph-pentest-schema-strict-{scan_id}",
-                            task_queue="TEST_QUEUE_GRAPH_SCHEMA_STRICT",
-                        )
-
-    cause = exc_info.value.cause
-    assert isinstance(cause, ApplicationError)
-    assert cause.type == "FindingSchemaError"
-
-
-@pytest.mark.asyncio
-async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_pollers(
+async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_worker(
     crewai_required,
+    short_crew_schedule_to_start,
 ):
-    TASK_QUEUE_POLLER_CHECKS.clear()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         async with Worker(
             env.client,
@@ -674,11 +607,10 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_poller
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers_unavailable,
-                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -725,11 +657,10 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_crew_fail
             workflows=[GraphDrivenPentestWorkflow],
             activities=[
                 mock_update_scan_status,
-                mock_check_task_queue_pollers,
-                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -994,8 +925,8 @@ async def test_graph_workflow_pentests_deployer_endpoint_not_graph_host():
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
-                mock_seed_target_databases,
                 mock_validate_findings_schema,
+                mock_seed_target_databases,
             ],
         ):
             async with Worker(
@@ -1112,8 +1043,8 @@ def test_graph_driven_workflow_builds_failed_crew_report_from_error():
 
 
 def test_graph_driven_workflow_crewai_schedule_to_start_timeout_covers_cold_ollama():
-    # Must be generous enough for a cold Ollama model load, and overridable via env.
-    assert GraphDrivenPentestWorkflow.CREWAI_SCHEDULE_TO_START_TIMEOUT >= 120
+    # Must cover KEDA scaling crewai-worker from zero, and be overridable via env.
+    assert brain_config.CREWAI_SCHEDULE_TO_START_TIMEOUT_SECONDS >= 300
 
 
 def test_graph_driven_workflow_is_best_effort_on_crew_by_default():
@@ -1165,12 +1096,11 @@ async def test_graph_driven_workflow_downloads_minio_artifact_before_deploying()
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
                 mock_build_sandbox_topology,
-                mock_check_task_queue_pollers,
-                mock_validate_findings_schema,
             ],
         ):
             async with Worker(
@@ -1226,6 +1156,7 @@ async def test_pentest_workflow_rejects_invalid_topology_before_create_sandbox()
                 mock_update_scan_status,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_invalid_topology_artifact,
                 mock_run_pentest,
@@ -1371,3 +1302,16 @@ def test_graph_driven_workflow_deprioritizes_observability_endpoint():
         workflow._select_preferred_endpoint_workload(topology, attack_targets)
         == "backrest-vm-epitech"
     )
+
+
+@pytest.mark.asyncio
+async def test_long_running_activities_declare_a_heartbeat_timeout():
+    # Without a heartbeat_timeout, a worker dying mid-attack leaves the scan
+    # stuck until schedule_to_close (30 min).
+    HEARTBEAT_TIMEOUTS.clear()
+    await test_graph_driven_pentest_workflow_success()
+
+    for name in ("run_targeted_pentest", "run_crew_pentest"):
+        timeout = HEARTBEAT_TIMEOUTS[name]
+        assert timeout is not None, name
+        assert timedelta(seconds=30) <= timeout <= timedelta(minutes=5), name

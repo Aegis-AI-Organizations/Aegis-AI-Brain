@@ -62,6 +62,27 @@ def test_build_report_output_is_identical_whether_remediation_is_absent_or_empty
     assert len(missing_key) == len(empty_string)
 
 
+def test_build_report_survives_text_outside_core_font_charset():
+    # LLM output reached the PDF with CJK glyphs, which the built-in fonts
+    # (latin-1) cannot encode; that failed generate_and_store_pdf_report and
+    # with it the whole scan.
+    vulnerability = {
+        "vuln_type": "SQL Injection — “UNION”",
+        "severity": "HIGH",
+        "target_endpoint": "http://target/search?q=’",
+        "description": "Exploitation réussie 醴醴 \U0001f525",
+        "evidences": [{"payload_used": "q=…", "loot_data": "醴"}],
+    }
+
+    pdf_bytes = build_report(
+        "scan-unicode",
+        [vulnerability],
+        crew_report_markdown="Final answer.醴醴",
+    )
+
+    assert pdf_bytes.startswith(b"%PDF")
+
+
 def test_ensure_space():
     pdf = FPDF()
     pdf.add_page()

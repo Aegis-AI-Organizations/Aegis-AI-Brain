@@ -154,6 +154,16 @@ def test_create_email_service_uses_mailpit_outside_production():
     assert service.port == 1025
 
 
+def test_create_email_service_wires_configured_from_email():
+    with patch("services.email_service.SMTP_FROM_EMAIL", "noreply@aegis-ai.fr"):
+        mailpit_service = create_email_service(env="dev")
+        with patch("services.email_service.AEGIS_EMAIL_API_KEY", "secret-key"):
+            production_service = create_email_service(env="dev")
+
+    assert mailpit_service.from_email == "noreply@aegis-ai.fr"
+    assert production_service.from_email == "noreply@aegis-ai.fr"
+
+
 def test_create_email_service_prefers_production_when_api_key_is_set():
     with patch("services.email_service.AEGIS_EMAIL_API_KEY", "secret-key"):
         service = create_email_service(env="dev")

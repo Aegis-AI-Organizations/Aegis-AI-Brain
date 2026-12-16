@@ -69,6 +69,34 @@ async def test_get_balance_unauthorized_cross_tenant(billing_service, mock_db):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["viewer", "operateur", "owner"])
+@pytest.mark.parametrize(
+    "method,request_type",
+    [
+        ("PreFlightCheck", billing_pb2.PreFlightCheckRequest),
+        ("GetUsageStats", billing_pb2.GetUsageStatsRequest),
+    ],
+)
+async def test_tenant_cannot_read_other_workspace_billing(
+    billing_service, role, method, request_type
+):
+    with patch(
+        "grpc_services.utils.get_identity",
+        return_value={
+            "user_id": "u1",
+            "company_id": "workspace-a",
+            "role": role,
+        },
+    ):
+        context = MagicMock()
+        await getattr(billing_service, method)(
+            request_type(company_id="workspace-b"), context
+        )
+        context.set_code.assert_called_once_with(grpc.StatusCode.PERMISSION_DENIED)
+        billing_service._session_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_get_ledger_success(billing_service, mock_db):
     company_id = str(uuid.uuid4())
     mock_entry = MagicMock()

@@ -15,6 +15,46 @@ class CompanyServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.ListWorkspaces = channel.unary_unary(
+                '/aegis.v2.CompanyService/ListWorkspaces',
+                request_serializer=aegis_dot_v2_dot_company__pb2.ListWorkspacesRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.ListWorkspacesResponse.FromString,
+                _registered_method=True)
+        self.CreateWorkspace = channel.unary_unary(
+                '/aegis.v2.CompanyService/CreateWorkspace',
+                request_serializer=aegis_dot_v2_dot_company__pb2.CreateWorkspaceRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.CreateWorkspaceResponse.FromString,
+                _registered_method=True)
+        self.SetWorkspaceVisibility = channel.unary_unary(
+                '/aegis.v2.CompanyService/SetWorkspaceVisibility',
+                request_serializer=aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityResponse.FromString,
+                _registered_method=True)
+        self.InviteWorkspaceMember = channel.unary_unary(
+                '/aegis.v2.CompanyService/InviteWorkspaceMember',
+                request_serializer=aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberResponse.FromString,
+                _registered_method=True)
+        self.AcceptWorkspaceInvitation = channel.unary_unary(
+                '/aegis.v2.CompanyService/AcceptWorkspaceInvitation',
+                request_serializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
+                _registered_method=True)
+        self.ListWorkspaceMembers = channel.unary_unary(
+                '/aegis.v2.CompanyService/ListWorkspaceMembers',
+                request_serializer=aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersResponse.FromString,
+                _registered_method=True)
+        self.UpdateWorkspaceMember = channel.unary_unary(
+                '/aegis.v2.CompanyService/UpdateWorkspaceMember',
+                request_serializer=aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberResponse.FromString,
+                _registered_method=True)
+        self.RemoveWorkspaceMember = channel.unary_unary(
+                '/aegis.v2.CompanyService/RemoveWorkspaceMember',
+                request_serializer=aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberResponse.FromString,
+                _registered_method=True)
         self.CreateCompany = channel.unary_unary(
                 '/aegis.v2.CompanyService/CreateCompany',
                 request_serializer=aegis_dot_v2_dot_company__pb2.CreateCompanyRequest.SerializeToString,
@@ -55,6 +95,58 @@ class CompanyServiceStub(object):
 class CompanyServiceServicer(object):
     """CompanyService handles registration and administrative management of companies.
     """
+
+    def ListWorkspaces(self, request, context):
+        """ListWorkspaces lists only the authenticated user's memberships.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateWorkspace(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SetWorkspaceVisibility(self, request, context):
+        """Only the owner may convert; FAILED_PRECONDITION if members remain.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def InviteWorkspaceMember(self, request, context):
+        """Invitations are only valid for shared workspaces.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AcceptWorkspaceInvitation(self, request, context):
+        """INVALID_ARGUMENT: expired token; PERMISSION_DENIED: wrong email.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListWorkspaceMembers(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def UpdateWorkspaceMember(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RemoveWorkspaceMember(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def CreateCompany(self, request, context):
         """CreateCompany registers a new company in the system.
@@ -108,6 +200,46 @@ class CompanyServiceServicer(object):
 
 def add_CompanyServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'ListWorkspaces': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListWorkspaces,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.ListWorkspacesRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.ListWorkspacesResponse.SerializeToString,
+            ),
+            'CreateWorkspace': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateWorkspace,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.CreateWorkspaceRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.CreateWorkspaceResponse.SerializeToString,
+            ),
+            'SetWorkspaceVisibility': grpc.unary_unary_rpc_method_handler(
+                    servicer.SetWorkspaceVisibility,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityResponse.SerializeToString,
+            ),
+            'InviteWorkspaceMember': grpc.unary_unary_rpc_method_handler(
+                    servicer.InviteWorkspaceMember,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberResponse.SerializeToString,
+            ),
+            'AcceptWorkspaceInvitation': grpc.unary_unary_rpc_method_handler(
+                    servicer.AcceptWorkspaceInvitation,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.SerializeToString,
+            ),
+            'ListWorkspaceMembers': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListWorkspaceMembers,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersResponse.SerializeToString,
+            ),
+            'UpdateWorkspaceMember': grpc.unary_unary_rpc_method_handler(
+                    servicer.UpdateWorkspaceMember,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberResponse.SerializeToString,
+            ),
+            'RemoveWorkspaceMember': grpc.unary_unary_rpc_method_handler(
+                    servicer.RemoveWorkspaceMember,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberResponse.SerializeToString,
+            ),
             'CreateCompany': grpc.unary_unary_rpc_method_handler(
                     servicer.CreateCompany,
                     request_deserializer=aegis_dot_v2_dot_company__pb2.CreateCompanyRequest.FromString,
@@ -154,6 +286,222 @@ def add_CompanyServiceServicer_to_server(servicer, server):
 class CompanyService(object):
     """CompanyService handles registration and administrative management of companies.
     """
+
+    @staticmethod
+    def ListWorkspaces(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/ListWorkspaces',
+            aegis_dot_v2_dot_company__pb2.ListWorkspacesRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.ListWorkspacesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateWorkspace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/CreateWorkspace',
+            aegis_dot_v2_dot_company__pb2.CreateWorkspaceRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.CreateWorkspaceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SetWorkspaceVisibility(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/SetWorkspaceVisibility',
+            aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def InviteWorkspaceMember(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/InviteWorkspaceMember',
+            aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AcceptWorkspaceInvitation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/AcceptWorkspaceInvitation',
+            aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListWorkspaceMembers(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/ListWorkspaceMembers',
+            aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def UpdateWorkspaceMember(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/UpdateWorkspaceMember',
+            aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RemoveWorkspaceMember(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.CompanyService/RemoveWorkspaceMember',
+            aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def CreateCompany(request,

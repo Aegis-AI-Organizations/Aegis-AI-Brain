@@ -319,10 +319,16 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
 
                     scan_id, status = data
 
-                    if not request.scan_id or request.scan_id == scan_id:
-                        yield scan_pb2.WatchScanStatusResponse(
-                            scan_id=scan_id, status=status
-                        )
+                    if request.scan_id:
+                        if request.scan_id != scan_id:
+                            continue
+                    elif not await asyncio.to_thread(
+                        self._get_scan_status_db, scan_id, company_id
+                    ):
+                        continue
+                    yield scan_pb2.WatchScanStatusResponse(
+                        scan_id=scan_id, status=status
+                    )
                 except asyncio.TimeoutError:
                     yield scan_pb2.WatchScanStatusResponse(
                         scan_id="ping", status="HEARTBEAT"

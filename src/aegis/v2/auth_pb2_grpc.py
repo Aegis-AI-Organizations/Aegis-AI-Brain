@@ -15,6 +15,16 @@ class AuthServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.Register = channel.unary_unary(
+                '/aegis.v2.AuthService/Register',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.RegisterRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.RegisterResponse.FromString,
+                _registered_method=True)
+        self.SwitchWorkspace = channel.unary_unary(
+                '/aegis.v2.AuthService/SwitchWorkspace',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.SwitchWorkspaceRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.SwitchWorkspaceResponse.FromString,
+                _registered_method=True)
         self.Login = channel.unary_unary(
                 '/aegis.v2.AuthService/Login',
                 request_serializer=aegis_dot_v2_dot_auth__pb2.LoginRequest.SerializeToString,
@@ -65,6 +75,21 @@ class AuthServiceStub(object):
 class AuthServiceServicer(object):
     """AuthService handles user authentication, session management, and JWT generation.
     """
+
+    def Register(self, request, context):
+        """Register creates an identity and its first private workspace atomically.
+        ALREADY_EXISTS: email taken; INVALID_ARGUMENT: invalid credentials.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SwitchWorkspace(self, request, context):
+        """SwitchWorkspace requires a current membership; PERMISSION_DENIED otherwise.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
 
     def Login(self, request, context):
         """Login authenticates a user and returns an access token and refresh token.
@@ -132,6 +157,16 @@ class AuthServiceServicer(object):
 
 def add_AuthServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'Register': grpc.unary_unary_rpc_method_handler(
+                    servicer.Register,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.RegisterRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.RegisterResponse.SerializeToString,
+            ),
+            'SwitchWorkspace': grpc.unary_unary_rpc_method_handler(
+                    servicer.SwitchWorkspace,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.SwitchWorkspaceRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.SwitchWorkspaceResponse.SerializeToString,
+            ),
             'Login': grpc.unary_unary_rpc_method_handler(
                     servicer.Login,
                     request_deserializer=aegis_dot_v2_dot_auth__pb2.LoginRequest.FromString,
@@ -188,6 +223,60 @@ def add_AuthServiceServicer_to_server(servicer, server):
 class AuthService(object):
     """AuthService handles user authentication, session management, and JWT generation.
     """
+
+    @staticmethod
+    def Register(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/Register',
+            aegis_dot_v2_dot_auth__pb2.RegisterRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.RegisterResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SwitchWorkspace(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/SwitchWorkspace',
+            aegis_dot_v2_dot_auth__pb2.SwitchWorkspaceRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.SwitchWorkspaceResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def Login(request,

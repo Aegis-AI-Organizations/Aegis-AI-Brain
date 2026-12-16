@@ -12,6 +12,7 @@ from models.company import Company
 from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserActivationStatus, UserRole
 from models.refresh_token import RefreshToken
+from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import hash_password, verify_password
 from utils.token_utils import hash_token
 
@@ -115,7 +116,9 @@ async def test_login_db_error(auth_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_refresh_success(auth_service, mock_db):
-    user = User(id=uuid.uuid4(), email="test@example.com", role=UserRole.viewer)
+    user = User(
+        id=uuid.uuid4(), email="test@example.com", role=UserRole.viewer, is_active=True
+    )
     token = RefreshToken(
         token_hash=hashlib.sha256("valid_token".encode()).hexdigest(),
         user=user,
@@ -216,6 +219,11 @@ async def test_setup_password_success(auth_service, mock_db):
         expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
     )
     mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = invitation
+    mock_db.query.return_value.filter.return_value.all.return_value = [
+        WorkspaceMembership(
+            user_id=user.id, company_id=company.id, role=UserRole.owner, company=company
+        )
+    ]
 
     request = auth_pb2.SetupPasswordRequest(
         invitation_token="aegis_inv_valid",
@@ -260,6 +268,14 @@ async def test_setup_password_collaborator_does_not_return_agent_token(
         expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
     )
     mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = invitation
+    mock_db.query.return_value.filter.return_value.all.return_value = [
+        WorkspaceMembership(
+            user_id=user.id,
+            company_id=company.id,
+            role=UserRole.viewer,
+            company=company,
+        )
+    ]
 
     request = auth_pb2.SetupPasswordRequest(
         invitation_token="aegis_inv_viewer",

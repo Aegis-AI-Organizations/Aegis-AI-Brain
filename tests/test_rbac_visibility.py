@@ -8,6 +8,7 @@ import aegis.v2.company_pb2 as company_pb2
 import aegis.v2.scan_pb2 as scan_pb2
 from models.company import Company
 from models.user import User
+from models.user import UserRole
 
 
 @pytest.fixture
@@ -89,8 +90,8 @@ async def test_list_users_owner_visibility(company_service, mock_db):
     )
 
     # Mock query chain for list-users
-    mock_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
-        u1
+    mock_db.query.return_value.join.return_value.filter.return_value.order_by.return_value.all.return_value = [
+        (u1, UserRole.viewer)
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
@@ -110,7 +111,7 @@ async def test_list_users_owner_visibility(company_service, mock_db):
 
         assert len(response.companies) == 1
         assert response.companies[0].name == "User 1"
-        mock_db.query.return_value.filter.assert_called_once()
+        mock_db.query.return_value.join.return_value.filter.assert_called_once()
 
 
 @pytest.mark.asyncio

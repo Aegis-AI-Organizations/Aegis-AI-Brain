@@ -9,6 +9,12 @@ DEPLOYER_TASK_QUEUE = os.getenv("DEPLOYER_TASK_QUEUE", "DEPLOYER_TASK_QUEUE")
 GRAPH_PENTEST_TASK_QUEUE = os.getenv("GRAPH_PENTEST_TASK_QUEUE", "PENTEST_TASK_QUEUE")
 CREWAI_TASK_QUEUE = os.getenv("CREWAI_TASK_QUEUE", "CREWAI_TASK_QUEUE")
 
+# Proof-schema enforcement at Brain ingestion.
+# Default false: the Brain keeps its contract §6 behaviour (reject a
+# non-conforming finding and continue). When true (reference scenario), a
+# worker report that violates schemas/finding.schema.json fails the scan.
+FINDINGS_SCHEMA_STRICT = os.getenv("FINDINGS_SCHEMA_STRICT", "false").lower() == "true"
+
 # CrewAI orchestration policy
 # When CREWAI_REQUIRED is true, a missing/failed CrewAI run makes the whole scan
 # fail instead of degrading to best-effort. Kept false by default so prod/dev

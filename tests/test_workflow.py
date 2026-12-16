@@ -256,6 +256,12 @@ async def mock_check_task_queue_pollers_unavailable(task_queue: str) -> bool:
     return False
 
 
+@activity.defn(name="validate_findings_schema")
+async def mock_validate_findings_schema(report: dict) -> list:
+    # Conforming by default; tests that need violations override this.
+    return []
+
+
 @activity.defn(name="run_crew_pentest")
 async def mock_run_crew_pentest_with_markdown(payload: dict) -> dict:
     CREWAI_REQUESTS.append(payload)
@@ -385,6 +391,7 @@ async def test_graph_driven_pentest_workflow_success():
             activities=[
                 mock_update_scan_status,
                 mock_check_task_queue_pollers,
+                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -476,6 +483,7 @@ async def test_graph_driven_pentest_workflow_skips_crewai_when_queue_has_no_poll
             activities=[
                 mock_update_scan_status,
                 mock_check_task_queue_pollers_unavailable,
+                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -531,6 +539,7 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
             activities=[
                 mock_update_scan_status,
                 mock_check_task_queue_pollers,
+                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -588,6 +597,71 @@ def crewai_required():
         brain_config.CREWAI_REQUIRED = previous
 
 
+@pytest.fixture
+def findings_schema_strict():
+    previous = brain_config.FINDINGS_SCHEMA_STRICT
+    brain_config.FINDINGS_SCHEMA_STRICT = True
+    try:
+        yield
+    finally:
+        brain_config.FINDINGS_SCHEMA_STRICT = previous
+
+
+@activity.defn(name="validate_findings_schema")
+async def mock_validate_findings_schema_violations(report: dict) -> list:
+    return ["finding[0] severity: 'nope' is not one of [...]"]
+
+
+@pytest.mark.asyncio
+async def test_graph_driven_workflow_fails_scan_when_schema_strict_and_violations(
+    findings_schema_strict,
+):
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue="TEST_QUEUE_GRAPH_SCHEMA_STRICT",
+            workflows=[GraphDrivenPentestWorkflow],
+            activities=[
+                mock_update_scan_status,
+                mock_check_task_queue_pollers,
+                mock_validate_findings_schema_violations,
+                mock_update_scan_crew_report,
+                mock_save_vulnerabilities,
+                mock_generate_and_store_pdf_report,
+                mock_seed_target_databases,
+                mock_download_minio_artifact,
+                mock_identify_attack_targets,
+                mock_build_sandbox_topology,
+            ],
+        ):
+            async with Worker(
+                env.client,
+                task_queue="DEPLOYER_TASK_QUEUE",
+                activities=[
+                    mock_create_sandbox,
+                    mock_destroy_sandbox,
+                    mock_seed_target_databases,
+                ],
+            ):
+                async with Worker(
+                    env.client,
+                    task_queue="PENTEST_TASK_QUEUE",
+                    activities=[mock_run_targeted_pentest],
+                ):
+                    scan_id = str(uuid.uuid4())
+                    with pytest.raises(WorkflowFailureError) as exc_info:
+                        await env.client.execute_workflow(
+                            GraphDrivenPentestWorkflow.run,
+                            args=[scan_id, "nginx:latest", "company-1"],
+                            id=f"test-graph-pentest-schema-strict-{scan_id}",
+                            task_queue="TEST_QUEUE_GRAPH_SCHEMA_STRICT",
+                        )
+
+    cause = exc_info.value.cause
+    assert isinstance(cause, ApplicationError)
+    assert cause.type == "FindingSchemaError"
+
+
 @pytest.mark.asyncio
 async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_pollers(
     crewai_required,
@@ -601,6 +675,7 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_poller
             activities=[
                 mock_update_scan_status,
                 mock_check_task_queue_pollers_unavailable,
+                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -651,6 +726,7 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_crew_fail
             activities=[
                 mock_update_scan_status,
                 mock_check_task_queue_pollers,
+                mock_validate_findings_schema,
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
@@ -919,6 +995,7 @@ async def test_graph_workflow_pentests_deployer_endpoint_not_graph_host():
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
                 mock_seed_target_databases,
+                mock_validate_findings_schema,
             ],
         ):
             async with Worker(
@@ -1093,6 +1170,7 @@ async def test_graph_driven_workflow_downloads_minio_artifact_before_deploying()
                 mock_identify_attack_targets,
                 mock_build_sandbox_topology,
                 mock_check_task_queue_pollers,
+                mock_validate_findings_schema,
             ],
         ):
             async with Worker(

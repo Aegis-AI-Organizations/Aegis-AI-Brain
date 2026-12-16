@@ -30,8 +30,7 @@ def test_workspace_migration_follows_actual_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     assert len(script.get_heads()) == 1
     ancestors = {
-        revision.revision for revision in script.iterate_revisions(
-            script.get_current_head(), None
-        )
+        revision.revision
+        for revision in script.iterate_revisions(script.get_current_head(), None)
     }
     assert "20260525_0001" in ancestors

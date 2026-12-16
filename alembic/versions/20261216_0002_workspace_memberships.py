@@ -1,7 +1,7 @@
 """Add workspace memberships without changing existing resource ownership.
 
 Revision ID: 20261216_0002
-Revises: 20260525_0001
+Revises: 20261129_0004
 """
 
 from uuid import uuid4
@@ -12,7 +12,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision = "20261216_0002"
-down_revision = "20260525_0001"
+down_revision = "20261129_0004"
 branch_labels = None
 depends_on = None
 

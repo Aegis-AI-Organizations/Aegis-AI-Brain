@@ -24,6 +24,7 @@ COL companies.org_size character varying(50) null=YES def=-
 COL companies.org_type character varying(100) null=YES def=-
 COL companies.owner_id uuid null=YES def=-
 COL companies.token_balance bigint null=NO def=0
+COL companies.visibility character varying(10) null=NO def='private'::character varying
 COL evidences.captured_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
 COL evidences.id uuid null=NO def=gen_random_uuid()
 COL evidences.loot_data jsonb null=YES def=-
@@ -82,12 +83,24 @@ COL vulnerabilities.severity character varying(20) null=NO def=-
 COL vulnerabilities.source character varying(32) null=YES def=-
 COL vulnerabilities.target_endpoint character varying(255) null=YES def=-
 COL vulnerabilities.vuln_type character varying(100) null=NO def=-
+COL workspace_invitations.company_id uuid null=NO def=-
+COL workspace_invitations.consumed_at timestamp with time zone null=YES def=-
+COL workspace_invitations.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL workspace_invitations.email character varying(255) null=NO def=-
+COL workspace_invitations.expires_at timestamp with time zone null=NO def=-
+COL workspace_invitations.id uuid null=NO def=-
+COL workspace_invitations.invited_by uuid null=NO def=-
+COL workspace_invitations.role USER-DEFINED null=NO def=-
+COL workspace_invitations.token_hash character varying(255) null=NO def=-
+COL workspace_memberships.company_id uuid null=NO def=-
+COL workspace_memberships.role USER-DEFINED null=NO def=-
+COL workspace_memberships.user_id uuid null=NO def=-
 CON agents agents_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
 CON agents agents_company_id_name_key UNIQUE (company_id, name)
 CON agents agents_pkey PRIMARY KEY (id)
 CON audit_logs audit_logs_pkey PRIMARY KEY (id)
+CON companies ck_companies_visibility CHECK (((visibility)::text = ANY ((ARRAY['private'::character varying, 'shared'::character varying])::text[])))
 CON companies companies_deployment_token_key UNIQUE (deployment_token)
-CON companies companies_name_key UNIQUE (name)
 CON companies companies_pkey PRIMARY KEY (id)
 CON companies fk_companies_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE SET NULL
 CON evidences evidences_pkey PRIMARY KEY (id)
@@ -111,6 +124,13 @@ CON users users_email_key UNIQUE (email)
 CON users users_pkey PRIMARY KEY (id)
 CON vulnerabilities vulnerabilities_pkey PRIMARY KEY (id)
 CON vulnerabilities vulnerabilities_scan_id_fkey FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE CASCADE
+CON workspace_invitations workspace_invitations_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+CON workspace_invitations workspace_invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES users(id) ON DELETE CASCADE
+CON workspace_invitations workspace_invitations_pkey PRIMARY KEY (id)
+CON workspace_invitations workspace_invitations_token_hash_key UNIQUE (token_hash)
+CON workspace_memberships workspace_memberships_company_id_fkey FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+CON workspace_memberships workspace_memberships_pkey PRIMARY KEY (user_id, company_id)
+CON workspace_memberships workspace_memberships_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ENUM user_activation_status: active,pending_activation
 ENUM user_role: superadmin,admin,billing_aegis,technicien,support,commercial,owner,billing_client,operateur,viewer
 EXT pgcrypto
@@ -119,7 +139,6 @@ IDX agents_company_id_name_key public.agents USING btree (company_id, name)
 IDX agents_pkey public.agents USING btree (id)
 IDX audit_logs_pkey public.audit_logs USING btree (id)
 IDX companies_deployment_token_key public.companies USING btree (deployment_token)
-IDX companies_name_key public.companies USING btree (name)
 IDX companies_pkey public.companies USING btree (id)
 IDX evidences_pkey public.evidences USING btree (id)
 IDX idx_agents_company_id public.agents USING btree (company_id)
@@ -138,6 +157,8 @@ IDX idx_token_ledger_company_id public.token_ledger USING btree (company_id)
 IDX idx_token_ledger_created_at public.token_ledger USING btree (created_at)
 IDX idx_users_company_id public.users USING btree (company_id)
 IDX idx_vulnerabilities_scan_id public.vulnerabilities USING btree (scan_id)
+IDX ix_workspace_invitations_company_id public.workspace_invitations USING btree (company_id)
+IDX ix_workspace_memberships_company_id public.workspace_memberships USING btree (company_id)
 IDX licenses_name_key public.licenses USING btree (name)
 IDX licenses_pkey public.licenses USING btree (id)
 IDX onboarding_invitations_pkey public.onboarding_invitations USING btree (id)
@@ -150,3 +171,6 @@ IDX token_ledger_pkey public.token_ledger USING btree (id)
 IDX users_email_key public.users USING btree (email)
 IDX users_pkey public.users USING btree (id)
 IDX vulnerabilities_pkey public.vulnerabilities USING btree (id)
+IDX workspace_invitations_pkey public.workspace_invitations USING btree (id)
+IDX workspace_invitations_token_hash_key public.workspace_invitations USING btree (token_hash)
+IDX workspace_memberships_pkey public.workspace_memberships USING btree (user_id, company_id)

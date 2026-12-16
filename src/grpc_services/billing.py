@@ -168,9 +168,8 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
     async def PreFlightCheck(
         self, request: billing_pb2.PreFlightCheckRequest, context, identity
     ) -> billing_pb2.PreFlightCheckResponse:
-        # RBAC check
         if (
-            identity["role"] == "owner"
+            identity["role"] not in ["superadmin", "admin", "commercial"]
             and str(identity.get("company_id")) != request.company_id
         ):
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
@@ -228,9 +227,8 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
     async def GetUsageStats(
         self, request: billing_pb2.GetUsageStatsRequest, context, identity
     ) -> billing_pb2.GetUsageStatsResponse:
-        # RBAC check
         if (
-            identity["role"] == "owner"
+            identity["role"] not in ["superadmin", "admin", "commercial"]
             and str(identity.get("company_id")) != request.company_id
         ):
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)

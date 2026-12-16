@@ -1,7 +1,7 @@
 import pytest
 import jwt
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from config.config import JWT_SECRET
 from grpc_services.interceptors import AuthInterceptor
 from grpc_services.utils import verified_identity
@@ -28,7 +28,11 @@ async def test_auth_interceptor_valid_token():
     handler_details = MockHandlerCallDetails(metadata)
 
     continuation = AsyncMock()
-    await interceptor.intercept_service(continuation, handler_details)
+    with patch.object(
+        interceptor, "_resolve_identity",
+        return_value={"user_id": "test-user", "company_id": "test-company", "role": "admin"},
+    ):
+        await interceptor.intercept_service(continuation, handler_details)
 
     continuation.assert_called_once_with(handler_details)
 

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import asyncio
 import grpc
 import jwt
+from sqlalchemy.exc import IntegrityError
 
 import aegis.v2.auth_pb2 as auth_pb2
 import aegis.v2.auth_pb2_grpc as auth_pb2_grpc
@@ -14,8 +15,11 @@ from config.config import JWT_SECRET
 from config.db import get_session_factory
 from sqlalchemy.orm import joinedload
 from models.onboarding_invitation import OnboardingInvitation
+from models.company import Company
+from models.token_ledger import TokenLedger
 from models.refresh_token import RefreshToken
 from models.user import User, UserActivationStatus, UserRole
+from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import verify_password, hash_password
 from utils.token_utils import generate_agent_token, hash_token
 from grpc_services.utils import with_identity
@@ -32,6 +36,9 @@ class AuthErrorCode(enum.Enum):
     DB_ERROR = 3
     INVALID_TOKEN = 4
     USER_NOT_FOUND = 5
+    EMAIL_EXISTS = 6
+    INVALID_INPUT = 7
+    FORBIDDEN = 8
 
 
 class AuthService(auth_pb2_grpc.AuthServiceServicer):
@@ -47,13 +54,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             self._session_factory = get_session_factory()
         return self._session_factory
 
-    def _generate_access_token(self, user: User) -> str:
+    def _generate_access_token(self, user: User, membership=None) -> str:
         """Generates a JWT Access Token valid for 15 minutes."""
         payload = {
             "sub": str(user.id),
-            "company_id": str(user.company_id) if user.company_id else None,
+            "company_id": str(membership.company_id if membership else user.company_id) if (membership or user.company_id) else None,
+            "workspace_id": str(membership.company_id) if membership else (str(user.company_id) if user.company_id else None),
             "email": user.email,
-            "role": user.role,
+            "role": membership.role if membership else user.role,
             "iat": datetime.now(timezone.utc),
             "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
         }
@@ -63,8 +71,34 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         """Helper to hash refresh tokens consistently."""
         return hashlib.sha256(token.encode()).hexdigest()
 
+    def _active_membership(self, db, user):
+        memberships = db.query(WorkspaceMembership).filter(
+            WorkspaceMembership.user_id == user.id
+        ).all()
+        if not memberships:
+            return None
+        selected = next((m for m in memberships if m.company_id == user.company_id), None)
+        if selected:
+            return selected
+        selected = next(
+            (m for m in memberships if m.company.visibility == "private" and m.company.owner_id == user.id),
+            None,
+        )
+        selected = selected or next(iter(memberships), None)
+        if selected:
+            user.company_id = selected.company_id
+        return selected
+
+    def _access_token_for_user(self, db, user):
+        membership = self._active_membership(db, user)
+        if user.company_id and membership is None:
+            return None
+        return self._generate_access_token(user, membership)
+
     def _create_session_tokens(self, db, user: User):
-        access_token = self._generate_access_token(user)
+        access_token = self._access_token_for_user(db, user)
+        if access_token is None:
+            raise ValueError("No accessible workspace")
         raw_refresh_token = str(uuid.uuid4())
         db.add(
             RefreshToken(
@@ -74,6 +108,86 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             )
         )
         return access_token, raw_refresh_token
+
+    def _register_db_sync(self, request: auth_pb2.RegisterRequest):
+        name = request.name.strip()
+        email = request.email.strip().lower()
+        if (
+            not name
+            or len(name) > 255
+            or len(email) > 255
+            or email.count("@") != 1
+            or not email.split("@")[0]
+            or "." not in email.split("@")[1]
+            or any(char.isspace() for char in email)
+            or not 12 <= len(request.password.encode("utf-8")) <= 72
+        ):
+            return None, AuthErrorCode.INVALID_INPUT
+
+        with self.session_factory() as db:
+            try:
+                user = User(
+                    id=uuid.uuid4(),
+                    name=name,
+                    email=email,
+                    password_hash=hash_password(request.password),
+                    role=UserRole.owner,
+                    is_active=True,
+                    activation_status=UserActivationStatus.active,
+                )
+                db.add(user)
+                db.flush()
+                company = Company(
+                    id=uuid.uuid4(),
+                    name=f"{name}'s workspace",
+                    visibility="private",
+                    owner_id=user.id,
+                    token_balance=100,
+                )
+                db.add(company)
+                db.flush()
+                user.company_id = company.id
+                db.add(WorkspaceMembership(
+                    user_id=user.id, company_id=company.id, role=UserRole.owner
+                ))
+                db.add(TokenLedger(
+                    company_id=company.id, amount=100, reason="welcome"
+                ))
+                db.flush()
+                access_token, refresh_token = self._create_session_tokens(db, user)
+                db.commit()
+                return (access_token, refresh_token), AuthErrorCode.SUCCESS
+            except IntegrityError as exc:
+                db.rollback()
+                if "users.email" in str(exc.orig) or "users_email_key" in str(exc.orig):
+                    return None, AuthErrorCode.EMAIL_EXISTS
+                logger.exception("Database integrity error during registration")
+                return None, AuthErrorCode.DB_ERROR
+            except Exception:
+                db.rollback()
+                logger.exception("Database error during registration")
+                return None, AuthErrorCode.DB_ERROR
+
+    async def Register(self, request: auth_pb2.RegisterRequest, context) -> auth_pb2.RegisterResponse:
+        try:
+            result, code = await asyncio.to_thread(self._register_db_sync, request)
+        except Exception:
+            logger.exception("Unexpected error in Register RPC")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.RegisterResponse()
+        if code != AuthErrorCode.SUCCESS:
+            status = {
+                AuthErrorCode.INVALID_INPUT: grpc.StatusCode.INVALID_ARGUMENT,
+                AuthErrorCode.EMAIL_EXISTS: grpc.StatusCode.ALREADY_EXISTS,
+            }.get(code, grpc.StatusCode.INTERNAL)
+            context.set_code(status)
+            context.set_details({
+                AuthErrorCode.INVALID_INPUT: "Invalid registration details",
+                AuthErrorCode.EMAIL_EXISTS: "Email already registered",
+            }.get(code, "Internal registration error"))
+            return auth_pb2.RegisterResponse()
+        return auth_pb2.RegisterResponse(access_token=result[0], refresh_token=result[1])
 
     def _login_db_sync(self, request: auth_pb2.LoginRequest):
         """Synchronous part of Login logic."""
@@ -94,6 +208,37 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return None, AuthErrorCode.DB_ERROR
 
             return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
+
+    def _switch_workspace_db_sync(self, user_id: str, workspace_id: str):
+        try:
+            user_uuid = uuid.UUID(user_id)
+            workspace_uuid = uuid.UUID(workspace_id)
+        except ValueError:
+            return None, AuthErrorCode.INVALID_INPUT
+        with self.session_factory() as db:
+            user = db.get(User, user_uuid)
+            if not user or not user.is_active:
+                return None, AuthErrorCode.FORBIDDEN
+            membership = db.get(WorkspaceMembership, (user_uuid, workspace_uuid))
+            if not membership:
+                return None, AuthErrorCode.FORBIDDEN
+            user.company_id = membership.company_id
+            token = self._generate_access_token(user, membership)
+            db.commit()
+            return token, AuthErrorCode.SUCCESS
+
+    @with_identity(verified_only=True)
+    async def SwitchWorkspace(self, request, context, identity):
+        token, code = await asyncio.to_thread(
+            self._switch_workspace_db_sync, identity["user_id"], request.workspace_id
+        )
+        if code != AuthErrorCode.SUCCESS:
+            context.set_code(
+                grpc.StatusCode.INVALID_ARGUMENT if code == AuthErrorCode.INVALID_INPUT
+                else grpc.StatusCode.PERMISSION_DENIED
+            )
+            return auth_pb2.SwitchWorkspaceResponse()
+        return auth_pb2.SwitchWorkspaceResponse(access_token=token)
 
     def _setup_password_db_sync(self, invitation_token: str, new_password: str):
         with self.session_factory() as db:
@@ -215,7 +360,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             if not token_entry or token_entry.revoked or token_entry.is_expired:
                 return None, AuthErrorCode.INVALID_TOKEN
 
-            return self._generate_access_token(token_entry.user), AuthErrorCode.SUCCESS
+            user = token_entry.user
+            if not user.is_active:
+                return None, AuthErrorCode.INVALID_TOKEN
+            token = self._access_token_for_user(db, user)
+            if token is None:
+                return None, AuthErrorCode.INVALID_TOKEN
+            db.commit()
+            return token, AuthErrorCode.SUCCESS
 
     async def Refresh(
         self, request: auth_pb2.RefreshRequest, context
@@ -238,17 +390,18 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
         return auth_pb2.RefreshResponse(access_token=access_token)
 
-    def _get_me_db_sync(self, user_id: str):
+    def _get_me_db_sync(self, user_id: str, company_id: str, role: str):
         """Synchronous part of GetMe logic."""
         with self.session_factory() as db:
             user = (
                 db.query(User)
                 .options(joinedload(User.company))
-                .filter(User.id == user_id)
+                .filter(User.id == uuid.UUID(user_id))
                 .first()
             )
             if not user or not user.is_active:
                 return None, AuthErrorCode.USER_INACTIVE
+            company = db.get(Company, uuid.UUID(company_id))
 
             # Extract data while session is open to avoid DetachedInstanceError
             user_data = {
@@ -256,9 +409,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "name": user.name or "",
                 "avatar_url": user.avatar_url or "",
                 "email": user.email,
-                "role": user.role if isinstance(user.role, str) else user.role.value,
-                "company_id": str(user.company_id) if user.company_id else "",
-                "company_name": user.company.name if user.company else "",
+                "role": role,
+                "company_id": company_id,
+                "company_name": company.name if company else "",
+                "workspace_visibility": company.visibility if company else "",
             }
 
             return user_data, AuthErrorCode.SUCCESS
@@ -269,7 +423,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         user_id = identity["user_id"]
 
         try:
-            user, code = await asyncio.to_thread(self._get_me_db_sync, user_id)
+            user, code = await asyncio.to_thread(
+                self._get_me_db_sync, user_id, identity["company_id"], identity["role"]
+            )
         except Exception:
             logger.exception("Unexpected error in GetMe RPC")
             context.set_code(grpc.StatusCode.INTERNAL)
@@ -289,6 +445,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             company_id=user["company_id"],
             company_name=user["company_name"],
             avatar_url=user["avatar_url"],
+            workspace_visibility=user["workspace_visibility"],
         )
 
     def _logout_db_sync(self, refresh_token: str) -> AuthErrorCode:

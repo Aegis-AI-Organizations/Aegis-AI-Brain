@@ -9,6 +9,14 @@ from google.protobuf import descriptor_pool as _descriptor_pool
 from google.protobuf import runtime_version as _runtime_version
 from google.protobuf import symbol_database as _symbol_database
 from google.protobuf.internal import builder as _builder
+_runtime_version.ValidateProtobufRuntimeVersion(
+    _runtime_version.Domain.PUBLIC,
+    5,
+    29,
+    3,
+    '',
+    'aegis/v2/company.proto'
+)
 # @@protoc_insertion_point(imports)
 
 _sym_db = _symbol_database.Default()
@@ -17,7 +25,7 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16\x61\x65gis/v2/company.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"c\n\x14ListAuditLogsRequest\x12\x14\n\x05limit\x18\x01 \x01(\x05R\x05limit\x12\x16\n\x06offset\x18\x02 \x01(\x05R\x06offset\x12\x1d\n\ncompany_id\x18\x03 \x01(\tR\tcompanyId\"Z\n\x15ListAuditLogsResponse\x12+\n\x04logs\x18\x01 \x03(\x0b\x32\x17.aegis.v2.AuditLogEntryR\x04logs\x12\x14\n\x05total\x18\x02 \x01(\x05R\x05total\"\xa0\x02\n\rAuditLogEntry\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n\x07user_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n\ncompany_id\x18\x03 \x01(\tR\tcompanyId\x12\x16\n\x06\x61\x63tion\x18\x04 \x01(\tR\x06\x61\x63tion\x12\x1f\n\x0btarget_type\x18\x05 \x01(\tR\ntargetType\x12\x1b\n\ttarget_id\x18\x06 \x01(\tR\x08targetId\x12\x18\n\x07\x64\x65tails\x18\x07 \x01(\tR\x07\x64\x65tails\x12\x1d\n\nip_address\x18\x08 \x01(\tR\tipAddress\x12\x38\n\ttimestamp\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampR\ttimestamp\"\x1c\n\x1aWatchCompanyUpdatesRequest\"z\n\x1bWatchCompanyUpdatesResponse\x12\x1d\n\nevent_type\x18\x01 \x01(\tR\teventType\x12\x1b\n\tentity_id\x18\x02 \x01(\tR\x08\x65ntityId\x12\x1f\n\x0b\x65ntity_name\x18\x03 \x01(\tR\nentityName\"\xb9\x01\n\x14\x43reateCompanyRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n\x0bowner_email\x18\x02 \x01(\tR\nownerEmail\x12\x35\n\x08org_size\x18\x03 \x01(\x0e\x32\x1a.aegis.v2.OrganizationSizeR\x07orgSize\x12\x35\n\x08org_type\x18\x04 \x01(\x0e\x32\x1a.aegis.v2.OrganizationTypeR\x07orgType\";\n\x15\x43reateCompanyResponse\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\"\x8f\x02\n\x15OnboardCompanyRequest\x12!\n\x0c\x63ompany_name\x18\x01 \x01(\tR\x0b\x63ompanyName\x12\x1d\n\nowner_name\x18\x02 \x01(\tR\townerName\x12\x1f\n\x0bowner_email\x18\x03 \x01(\tR\nownerEmail\x12%\n\x0eowner_password\x18\x04 \x01(\tR\rownerPassword\x12\x35\n\x08org_size\x18\x05 \x01(\x0e\x32\x1a.aegis.v2.OrganizationSizeR\x07orgSize\x12\x35\n\x08org_type\x18\x06 \x01(\x0e\x32\x1a.aegis.v2.OrganizationTypeR\x07orgType\"}\n\x16OnboardCompanyResponse\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12\x19\n\x08owner_id\x18\x02 \x01(\tR\x07ownerId\x12)\n\x10\x64\x65ployment_token\x18\x03 \x01(\tR\x0f\x64\x65ploymentToken\"8\n\x17RotateAgentTokenRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\";\n\x18RotateAgentTokenResponse\x12\x1f\n\x0b\x61gent_token\x18\x01 \x01(\tR\nagentToken\"8\n\x17RevokeAgentTokenRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\"4\n\x18RevokeAgentTokenResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x16\n\x14ListCompaniesRequest\"O\n\x15ListCompaniesResponse\x12\x36\n\tcompanies\x18\x01 \x03(\x0b\x32\x18.aegis.v2.CompanySummaryR\tcompanies\"\xf0\x02\n\x0e\x43ompanySummary\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n\x08owner_id\x18\x03 \x01(\tR\x07ownerId\x12\x1f\n\x0bowner_email\x18\x04 \x01(\tR\nownerEmail\x12!\n\x0cmember_count\x18\x05 \x01(\x05R\x0bmemberCount\x12)\n\x10\x64\x65ployment_token\x18\x06 \x01(\tR\x0f\x64\x65ploymentToken\x12\x1d\n\navatar_url\x18\x07 \x01(\tR\tavatarUrl\x12\x35\n\x08org_size\x18\x08 \x01(\x0e\x32\x1a.aegis.v2.OrganizationSizeR\x07orgSize\x12\x35\n\x08org_type\x18\t \x01(\x0e\x32\x1a.aegis.v2.OrganizationTypeR\x07orgType\x12#\n\rtoken_balance\x18\n \x01(\x03R\x0ctokenBalance*\xc9\x02\n\x10OrganizationSize\x12!\n\x1dORGANIZATION_SIZE_UNSPECIFIED\x10\x00\x12\x17\n\x13ORGANIZATION_SIZE_1\x10\x01\x12\x1a\n\x16ORGANIZATION_SIZE_2_10\x10\x02\x12\x1b\n\x17ORGANIZATION_SIZE_11_50\x10\x03\x12\x1c\n\x18ORGANIZATION_SIZE_51_200\x10\x04\x12\x1d\n\x19ORGANIZATION_SIZE_201_500\x10\x05\x12\x1e\n\x1aORGANIZATION_SIZE_501_1000\x10\x06\x12\x1f\n\x1bORGANIZATION_SIZE_1001_5000\x10\x07\x12 \n\x1cORGANIZATION_SIZE_5001_10000\x10\x08\x12 \n\x1cORGANIZATION_SIZE_10001_PLUS\x10\t*\xff\x02\n\x10OrganizationType\x12!\n\x1dORGANIZATION_TYPE_UNSPECIFIED\x10\x00\x12\x30\n,ORGANIZATION_TYPE_IT_SERVICES_AND_CONSULTING\x10\x01\x12*\n&ORGANIZATION_TYPE_SOFTWARE_DEVELOPMENT\x10\x02\x12(\n$ORGANIZATION_TYPE_FINANCIAL_SERVICES\x10\x03\x12/\n+ORGANIZATION_TYPE_HOSPITALS_AND_HEALTH_CARE\x10\x04\x12\x1c\n\x18ORGANIZATION_TYPE_RETAIL\x10\x05\x12/\n+ORGANIZATION_TYPE_GOVERNMENT_ADMINISTRATION\x10\x06\x12#\n\x1fORGANIZATION_TYPE_MANUFACTURING\x10\x07\x12\x1b\n\x17ORGANIZATION_TYPE_OTHER\x10\x08\x32\xf7\x04\n\x0e\x43ompanyService\x12P\n\rCreateCompany\x12\x1e.aegis.v2.CreateCompanyRequest\x1a\x1f.aegis.v2.CreateCompanyResponse\x12P\n\rListCompanies\x12\x1e.aegis.v2.ListCompaniesRequest\x1a\x1f.aegis.v2.ListCompaniesResponse\x12S\n\x0eOnboardCompany\x12\x1f.aegis.v2.OnboardCompanyRequest\x1a .aegis.v2.OnboardCompanyResponse\x12Y\n\x10RotateAgentToken\x12!.aegis.v2.RotateAgentTokenRequest\x1a\".aegis.v2.RotateAgentTokenResponse\x12Y\n\x10RevokeAgentToken\x12!.aegis.v2.RevokeAgentTokenRequest\x1a\".aegis.v2.RevokeAgentTokenResponse\x12\x64\n\x13WatchCompanyUpdates\x12$.aegis.v2.WatchCompanyUpdatesRequest\x1a%.aegis.v2.WatchCompanyUpdatesResponse0\x01\x12P\n\rListAuditLogs\x12\x1e.aegis.v2.ListAuditLogsRequest\x1a\x1f.aegis.v2.ListAuditLogsResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16\x61\x65gis/v2/company.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"\x82\x01\n\x10WorkspaceSummary\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x1e\n\nvisibility\x18\x03 \x01(\tR\nvisibility\x12\x12\n\x04role\x18\x04 \x01(\tR\x04role\x12\x16\n\x06\x61\x63tive\x18\x05 \x01(\x08R\x06\x61\x63tive\"\x17\n\x15ListWorkspacesRequest\"T\n\x16ListWorkspacesResponse\x12:\n\nworkspaces\x18\x01 \x03(\x0b\x32\x1a.aegis.v2.WorkspaceSummaryR\nworkspaces\"L\n\x16\x43reateWorkspaceRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1e\n\nvisibility\x18\x02 \x01(\tR\nvisibility\"S\n\x17\x43reateWorkspaceResponse\x12\x38\n\tworkspace\x18\x01 \x01(\x0b\x32\x1a.aegis.v2.WorkspaceSummaryR\tworkspace\"?\n\x1dSetWorkspaceVisibilityRequest\x12\x1e\n\nvisibility\x18\x01 \x01(\tR\nvisibility\"Z\n\x1eSetWorkspaceVisibilityResponse\x12\x38\n\tworkspace\x18\x01 \x01(\x0b\x32\x1a.aegis.v2.WorkspaceSummaryR\tworkspace\"H\n\x1cInviteWorkspaceMemberRequest\x12\x14\n\x05\x65mail\x18\x01 \x01(\tR\x05\x65mail\x12\x12\n\x04role\x18\x02 \x01(\tR\x04role\"J\n\x1dInviteWorkspaceMemberResponse\x12)\n\x10invitation_token\x18\x01 \x01(\tR\x0finvitationToken\"M\n AcceptWorkspaceInvitationRequest\x12)\n\x10invitation_token\x18\x01 \x01(\tR\x0finvitationToken\"]\n!AcceptWorkspaceInvitationResponse\x12\x38\n\tworkspace\x18\x01 \x01(\x0b\x32\x1a.aegis.v2.WorkspaceSummaryR\tworkspace\"T\n\x0fWorkspaceMember\x12\x17\n\x07user_id\x18\x01 \x01(\tR\x06userId\x12\x14\n\x05\x65mail\x18\x02 \x01(\tR\x05\x65mail\x12\x12\n\x04role\x18\x03 \x01(\tR\x04role\"\x1d\n\x1bListWorkspaceMembersRequest\"S\n\x1cListWorkspaceMembersResponse\x12\x33\n\x07members\x18\x01 \x03(\x0b\x32\x19.aegis.v2.WorkspaceMemberR\x07members\"K\n\x1cUpdateWorkspaceMemberRequest\x12\x17\n\x07user_id\x18\x01 \x01(\tR\x06userId\x12\x12\n\x04role\x18\x02 \x01(\tR\x04role\"R\n\x1dUpdateWorkspaceMemberResponse\x12\x31\n\x06member\x18\x01 \x01(\x0b\x32\x19.aegis.v2.WorkspaceMemberR\x06member\"7\n\x1cRemoveWorkspaceMemberRequest\x12\x17\n\x07user_id\x18\x01 \x01(\tR\x06userId\"9\n\x1dRemoveWorkspaceMemberResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"c\n\x14ListAuditLogsRequest\x12\x14\n\x05limit\x18\x01 \x01(\x05R\x05limit\x12\x16\n\x06offset\x18\x02 \x01(\x05R\x06offset\x12\x1d\n\ncompany_id\x18\x03 \x01(\tR\tcompanyId\"Z\n\x15ListAuditLogsResponse\x12+\n\x04logs\x18\x01 \x03(\x0b\x32\x17.aegis.v2.AuditLogEntryR\x04logs\x12\x14\n\x05total\x18\x02 \x01(\x05R\x05total\"\xa0\x02\n\rAuditLogEntry\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n\x07user_id\x18\x02 \x01(\tR\x06userId\x12\x1d\n\ncompany_id\x18\x03 \x01(\tR\tcompanyId\x12\x16\n\x06\x61\x63tion\x18\x04 \x01(\tR\x06\x61\x63tion\x12\x1f\n\x0btarget_type\x18\x05 \x01(\tR\ntargetType\x12\x1b\n\ttarget_id\x18\x06 \x01(\tR\x08targetId\x12\x18\n\x07\x64\x65tails\x18\x07 \x01(\tR\x07\x64\x65tails\x12\x1d\n\nip_address\x18\x08 \x01(\tR\tipAddress\x12\x38\n\ttimestamp\x18\t \x01(\x0b\x32\x1a.google.protobuf.TimestampR\ttimestamp\"\x1c\n\x1aWatchCompanyUpdatesRequest\"z\n\x1bWatchCompanyUpdatesResponse\x12\x1d\n\nevent_type\x18\x01 \x01(\tR\teventType\x12\x1b\n\tentity_id\x18\x02 \x01(\tR\x08\x65ntityId\x12\x1f\n\x0b\x65ntity_name\x18\x03 \x01(\tR\nentityName\"\xb9\x01\n\x14\x43reateCompanyRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n\x0bowner_email\x18\x02 \x01(\tR\nownerEmail\x12\x35\n\x08org_size\x18\x03 \x01(\x0e\x32\x1a.aegis.v2.OrganizationSizeR\x07orgSize\x12\x35\n\x08org_type\x18\x04 \x01(\x0e\x32\x1a.aegis.v2.OrganizationTypeR\x07orgType\";\n\x15\x43reateCompanyResponse\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\"\x8f\x02\n\x15OnboardCompanyRequest\x12!\n\x0c\x63ompany_name\x18\x01 \x01(\tR\x0b\x63ompanyName\x12\x1d\n\nowner_name\x18\x02 \x01(\tR\townerName\x12\x1f\n\x0bowner_email\x18\x03 \x01(\tR\nownerEmail\x12%\n\x0eowner_password\x18\x04 \x01(\tR\rownerPassword\x12\x35\n\x08org_size\x18\x05 \x01(\x0e\x32\x1a.aegis.v2.OrganizationSizeR\x07orgSize\x12\x35\n\x08org_type\x18\x06 \x01(\x0e\x32\x1a.aegis.v2.OrganizationTypeR\x07orgType\"}\n\x16OnboardCompanyResponse\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12\x19\n\x08owner_id\x18\x02 \x01(\tR\x07ownerId\x12)\n\x10\x64\x65ployment_token\x18\x03 \x01(\tR\x0f\x64\x65ploymentToken\"8\n\x17RotateAgentTokenRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\";\n\x18RotateAgentTokenResponse\x12\x1f\n\x0b\x61gent_token\x18\x01 \x01(\tR\nagentToken\"8\n\x17RevokeAgentTokenRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\"4\n\x18RevokeAgentTokenResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x16\n\x14ListCompaniesRequest\"O\n\x15ListCompaniesResponse\x12\x36\n\tcompanies\x18\x01 \x03(\x0b\x32\x18.aegis.v2.CompanySummaryR\tcompanies\"\xf0\x02\n\x0e\x43ompanySummary\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x19\n\x08owner_id\x18\x03 \x01(\tR\x07ownerId\x12\x1f\n\x0bowner_email\x18\x04 \x01(\tR\nownerEmail\x12!\n\x0cmember_count\x18\x05 \x01(\x05R\x0bmemberCount\x12)\n\x10\x64\x65ployment_token\x18\x06 \x01(\tR\x0f\x64\x65ploymentToken\x12\x1d\n\navatar_url\x18\x07 \x01(\tR\tavatarUrl\x12\x35\n\x08org_size\x18\x08 \x01(\x0e\x32\x1a.aegis.v2.OrganizationSizeR\x07orgSize\x12\x35\n\x08org_type\x18\t \x01(\x0e\x32\x1a.aegis.v2.OrganizationTypeR\x07orgType\x12#\n\rtoken_balance\x18\n \x01(\x03R\x0ctokenBalance*\xc9\x02\n\x10OrganizationSize\x12!\n\x1dORGANIZATION_SIZE_UNSPECIFIED\x10\x00\x12\x17\n\x13ORGANIZATION_SIZE_1\x10\x01\x12\x1a\n\x16ORGANIZATION_SIZE_2_10\x10\x02\x12\x1b\n\x17ORGANIZATION_SIZE_11_50\x10\x03\x12\x1c\n\x18ORGANIZATION_SIZE_51_200\x10\x04\x12\x1d\n\x19ORGANIZATION_SIZE_201_500\x10\x05\x12\x1e\n\x1aORGANIZATION_SIZE_501_1000\x10\x06\x12\x1f\n\x1bORGANIZATION_SIZE_1001_5000\x10\x07\x12 \n\x1cORGANIZATION_SIZE_5001_10000\x10\x08\x12 \n\x1cORGANIZATION_SIZE_10001_PLUS\x10\t*\xff\x02\n\x10OrganizationType\x12!\n\x1dORGANIZATION_TYPE_UNSPECIFIED\x10\x00\x12\x30\n,ORGANIZATION_TYPE_IT_SERVICES_AND_CONSULTING\x10\x01\x12*\n&ORGANIZATION_TYPE_SOFTWARE_DEVELOPMENT\x10\x02\x12(\n$ORGANIZATION_TYPE_FINANCIAL_SERVICES\x10\x03\x12/\n+ORGANIZATION_TYPE_HOSPITALS_AND_HEALTH_CARE\x10\x04\x12\x1c\n\x18ORGANIZATION_TYPE_RETAIL\x10\x05\x12/\n+ORGANIZATION_TYPE_GOVERNMENT_ADMINISTRATION\x10\x06\x12#\n\x1fORGANIZATION_TYPE_MANUFACTURING\x10\x07\x12\x1b\n\x17ORGANIZATION_TYPE_OTHER\x10\x08\x32\xac\x0b\n\x0e\x43ompanyService\x12S\n\x0eListWorkspaces\x12\x1f.aegis.v2.ListWorkspacesRequest\x1a .aegis.v2.ListWorkspacesResponse\x12V\n\x0f\x43reateWorkspace\x12 .aegis.v2.CreateWorkspaceRequest\x1a!.aegis.v2.CreateWorkspaceResponse\x12k\n\x16SetWorkspaceVisibility\x12\'.aegis.v2.SetWorkspaceVisibilityRequest\x1a(.aegis.v2.SetWorkspaceVisibilityResponse\x12h\n\x15InviteWorkspaceMember\x12&.aegis.v2.InviteWorkspaceMemberRequest\x1a\'.aegis.v2.InviteWorkspaceMemberResponse\x12t\n\x19\x41\x63\x63\x65ptWorkspaceInvitation\x12*.aegis.v2.AcceptWorkspaceInvitationRequest\x1a+.aegis.v2.AcceptWorkspaceInvitationResponse\x12\x65\n\x14ListWorkspaceMembers\x12%.aegis.v2.ListWorkspaceMembersRequest\x1a&.aegis.v2.ListWorkspaceMembersResponse\x12h\n\x15UpdateWorkspaceMember\x12&.aegis.v2.UpdateWorkspaceMemberRequest\x1a\'.aegis.v2.UpdateWorkspaceMemberResponse\x12h\n\x15RemoveWorkspaceMember\x12&.aegis.v2.RemoveWorkspaceMemberRequest\x1a\'.aegis.v2.RemoveWorkspaceMemberResponse\x12P\n\rCreateCompany\x12\x1e.aegis.v2.CreateCompanyRequest\x1a\x1f.aegis.v2.CreateCompanyResponse\x12P\n\rListCompanies\x12\x1e.aegis.v2.ListCompaniesRequest\x1a\x1f.aegis.v2.ListCompaniesResponse\x12S\n\x0eOnboardCompany\x12\x1f.aegis.v2.OnboardCompanyRequest\x1a .aegis.v2.OnboardCompanyResponse\x12Y\n\x10RotateAgentToken\x12!.aegis.v2.RotateAgentTokenRequest\x1a\".aegis.v2.RotateAgentTokenResponse\x12Y\n\x10RevokeAgentToken\x12!.aegis.v2.RevokeAgentTokenRequest\x1a\".aegis.v2.RevokeAgentTokenResponse\x12\x64\n\x13WatchCompanyUpdates\x12$.aegis.v2.WatchCompanyUpdatesRequest\x1a%.aegis.v2.WatchCompanyUpdatesResponse0\x01\x12P\n\rListAuditLogs\x12\x1e.aegis.v2.ListAuditLogsRequest\x1a\x1f.aegis.v2.ListAuditLogsResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -25,42 +33,78 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'aegis.v2.company_pb2', _glo
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'ZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2'
-  _globals['_ORGANIZATIONSIZE']._serialized_start=2065
-  _globals['_ORGANIZATIONSIZE']._serialized_end=2394
-  _globals['_ORGANIZATIONTYPE']._serialized_start=2397
-  _globals['_ORGANIZATIONTYPE']._serialized_end=2780
-  _globals['_LISTAUDITLOGSREQUEST']._serialized_start=69
-  _globals['_LISTAUDITLOGSREQUEST']._serialized_end=168
-  _globals['_LISTAUDITLOGSRESPONSE']._serialized_start=170
-  _globals['_LISTAUDITLOGSRESPONSE']._serialized_end=260
-  _globals['_AUDITLOGENTRY']._serialized_start=263
-  _globals['_AUDITLOGENTRY']._serialized_end=551
-  _globals['_WATCHCOMPANYUPDATESREQUEST']._serialized_start=553
-  _globals['_WATCHCOMPANYUPDATESREQUEST']._serialized_end=581
-  _globals['_WATCHCOMPANYUPDATESRESPONSE']._serialized_start=583
-  _globals['_WATCHCOMPANYUPDATESRESPONSE']._serialized_end=705
-  _globals['_CREATECOMPANYREQUEST']._serialized_start=708
-  _globals['_CREATECOMPANYREQUEST']._serialized_end=893
-  _globals['_CREATECOMPANYRESPONSE']._serialized_start=895
-  _globals['_CREATECOMPANYRESPONSE']._serialized_end=954
-  _globals['_ONBOARDCOMPANYREQUEST']._serialized_start=957
-  _globals['_ONBOARDCOMPANYREQUEST']._serialized_end=1228
-  _globals['_ONBOARDCOMPANYRESPONSE']._serialized_start=1230
-  _globals['_ONBOARDCOMPANYRESPONSE']._serialized_end=1355
-  _globals['_ROTATEAGENTTOKENREQUEST']._serialized_start=1357
-  _globals['_ROTATEAGENTTOKENREQUEST']._serialized_end=1413
-  _globals['_ROTATEAGENTTOKENRESPONSE']._serialized_start=1415
-  _globals['_ROTATEAGENTTOKENRESPONSE']._serialized_end=1474
-  _globals['_REVOKEAGENTTOKENREQUEST']._serialized_start=1476
-  _globals['_REVOKEAGENTTOKENREQUEST']._serialized_end=1532
-  _globals['_REVOKEAGENTTOKENRESPONSE']._serialized_start=1534
-  _globals['_REVOKEAGENTTOKENRESPONSE']._serialized_end=1586
-  _globals['_LISTCOMPANIESREQUEST']._serialized_start=1588
-  _globals['_LISTCOMPANIESREQUEST']._serialized_end=1610
-  _globals['_LISTCOMPANIESRESPONSE']._serialized_start=1612
-  _globals['_LISTCOMPANIESRESPONSE']._serialized_end=1691
-  _globals['_COMPANYSUMMARY']._serialized_start=1694
-  _globals['_COMPANYSUMMARY']._serialized_end=2062
-  _globals['_COMPANYSERVICE']._serialized_start=2783
-  _globals['_COMPANYSERVICE']._serialized_end=3414
+  _globals['_ORGANIZATIONSIZE']._serialized_start=3432
+  _globals['_ORGANIZATIONSIZE']._serialized_end=3761
+  _globals['_ORGANIZATIONTYPE']._serialized_start=3764
+  _globals['_ORGANIZATIONTYPE']._serialized_end=4147
+  _globals['_WORKSPACESUMMARY']._serialized_start=70
+  _globals['_WORKSPACESUMMARY']._serialized_end=200
+  _globals['_LISTWORKSPACESREQUEST']._serialized_start=202
+  _globals['_LISTWORKSPACESREQUEST']._serialized_end=225
+  _globals['_LISTWORKSPACESRESPONSE']._serialized_start=227
+  _globals['_LISTWORKSPACESRESPONSE']._serialized_end=311
+  _globals['_CREATEWORKSPACEREQUEST']._serialized_start=313
+  _globals['_CREATEWORKSPACEREQUEST']._serialized_end=389
+  _globals['_CREATEWORKSPACERESPONSE']._serialized_start=391
+  _globals['_CREATEWORKSPACERESPONSE']._serialized_end=474
+  _globals['_SETWORKSPACEVISIBILITYREQUEST']._serialized_start=476
+  _globals['_SETWORKSPACEVISIBILITYREQUEST']._serialized_end=539
+  _globals['_SETWORKSPACEVISIBILITYRESPONSE']._serialized_start=541
+  _globals['_SETWORKSPACEVISIBILITYRESPONSE']._serialized_end=631
+  _globals['_INVITEWORKSPACEMEMBERREQUEST']._serialized_start=633
+  _globals['_INVITEWORKSPACEMEMBERREQUEST']._serialized_end=705
+  _globals['_INVITEWORKSPACEMEMBERRESPONSE']._serialized_start=707
+  _globals['_INVITEWORKSPACEMEMBERRESPONSE']._serialized_end=781
+  _globals['_ACCEPTWORKSPACEINVITATIONREQUEST']._serialized_start=783
+  _globals['_ACCEPTWORKSPACEINVITATIONREQUEST']._serialized_end=860
+  _globals['_ACCEPTWORKSPACEINVITATIONRESPONSE']._serialized_start=862
+  _globals['_ACCEPTWORKSPACEINVITATIONRESPONSE']._serialized_end=955
+  _globals['_WORKSPACEMEMBER']._serialized_start=957
+  _globals['_WORKSPACEMEMBER']._serialized_end=1041
+  _globals['_LISTWORKSPACEMEMBERSREQUEST']._serialized_start=1043
+  _globals['_LISTWORKSPACEMEMBERSREQUEST']._serialized_end=1072
+  _globals['_LISTWORKSPACEMEMBERSRESPONSE']._serialized_start=1074
+  _globals['_LISTWORKSPACEMEMBERSRESPONSE']._serialized_end=1157
+  _globals['_UPDATEWORKSPACEMEMBERREQUEST']._serialized_start=1159
+  _globals['_UPDATEWORKSPACEMEMBERREQUEST']._serialized_end=1234
+  _globals['_UPDATEWORKSPACEMEMBERRESPONSE']._serialized_start=1236
+  _globals['_UPDATEWORKSPACEMEMBERRESPONSE']._serialized_end=1318
+  _globals['_REMOVEWORKSPACEMEMBERREQUEST']._serialized_start=1320
+  _globals['_REMOVEWORKSPACEMEMBERREQUEST']._serialized_end=1375
+  _globals['_REMOVEWORKSPACEMEMBERRESPONSE']._serialized_start=1377
+  _globals['_REMOVEWORKSPACEMEMBERRESPONSE']._serialized_end=1434
+  _globals['_LISTAUDITLOGSREQUEST']._serialized_start=1436
+  _globals['_LISTAUDITLOGSREQUEST']._serialized_end=1535
+  _globals['_LISTAUDITLOGSRESPONSE']._serialized_start=1537
+  _globals['_LISTAUDITLOGSRESPONSE']._serialized_end=1627
+  _globals['_AUDITLOGENTRY']._serialized_start=1630
+  _globals['_AUDITLOGENTRY']._serialized_end=1918
+  _globals['_WATCHCOMPANYUPDATESREQUEST']._serialized_start=1920
+  _globals['_WATCHCOMPANYUPDATESREQUEST']._serialized_end=1948
+  _globals['_WATCHCOMPANYUPDATESRESPONSE']._serialized_start=1950
+  _globals['_WATCHCOMPANYUPDATESRESPONSE']._serialized_end=2072
+  _globals['_CREATECOMPANYREQUEST']._serialized_start=2075
+  _globals['_CREATECOMPANYREQUEST']._serialized_end=2260
+  _globals['_CREATECOMPANYRESPONSE']._serialized_start=2262
+  _globals['_CREATECOMPANYRESPONSE']._serialized_end=2321
+  _globals['_ONBOARDCOMPANYREQUEST']._serialized_start=2324
+  _globals['_ONBOARDCOMPANYREQUEST']._serialized_end=2595
+  _globals['_ONBOARDCOMPANYRESPONSE']._serialized_start=2597
+  _globals['_ONBOARDCOMPANYRESPONSE']._serialized_end=2722
+  _globals['_ROTATEAGENTTOKENREQUEST']._serialized_start=2724
+  _globals['_ROTATEAGENTTOKENREQUEST']._serialized_end=2780
+  _globals['_ROTATEAGENTTOKENRESPONSE']._serialized_start=2782
+  _globals['_ROTATEAGENTTOKENRESPONSE']._serialized_end=2841
+  _globals['_REVOKEAGENTTOKENREQUEST']._serialized_start=2843
+  _globals['_REVOKEAGENTTOKENREQUEST']._serialized_end=2899
+  _globals['_REVOKEAGENTTOKENRESPONSE']._serialized_start=2901
+  _globals['_REVOKEAGENTTOKENRESPONSE']._serialized_end=2953
+  _globals['_LISTCOMPANIESREQUEST']._serialized_start=2955
+  _globals['_LISTCOMPANIESREQUEST']._serialized_end=2977
+  _globals['_LISTCOMPANIESRESPONSE']._serialized_start=2979
+  _globals['_LISTCOMPANIESRESPONSE']._serialized_end=3058
+  _globals['_COMPANYSUMMARY']._serialized_start=3061
+  _globals['_COMPANYSUMMARY']._serialized_end=3429
+  _globals['_COMPANYSERVICE']._serialized_start=4150
+  _globals['_COMPANYSERVICE']._serialized_end=5602
 # @@protoc_insertion_point(module_scope)

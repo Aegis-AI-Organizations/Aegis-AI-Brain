@@ -72,11 +72,13 @@ class User(Base):
     company: Mapped[Optional[Company]] = relationship(
         "Company", foreign_keys=[company_id], back_populates="members"
     )
-    owned_company: Mapped[Optional[Company]] = relationship(
+    owned_company: Mapped[List[Company]] = relationship(
         "Company",
         primaryjoin="User.id == Company.owner_id",
         back_populates="owner",
-        uselist=False,
+    )
+    workspace_memberships: Mapped[List[WorkspaceMembership]] = relationship(
+        "WorkspaceMembership", back_populates="user", cascade="all, delete-orphan"
     )
     refresh_tokens: Mapped[List[RefreshToken]] = relationship(
         "RefreshToken", back_populates="user", cascade="all, delete-orphan"

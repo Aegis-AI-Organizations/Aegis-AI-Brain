@@ -9,6 +9,7 @@ import aegis.v2.company_pb2 as company_pb2
 from models.company import Company
 import models.agent  # noqa: F401 - registers SQLAlchemy relationship targets.
 from models.onboarding_invitation import OnboardingInvitation
+from models.workspace_membership import WorkspaceMembership
 from models.user import User, UserActivationStatus, UserRole
 from utils.token_utils import hash_token
 
@@ -62,6 +63,14 @@ async def test_create_company_success(company_service, mock_db):
 
             assert response.name == "New Co"
             assert mock_db.commit.call_count == 2
+            membership = next(
+                call.args[0]
+                for call in mock_db.add.call_args_list
+                if isinstance(call.args[0], WorkspaceMembership)
+            )
+            assert (membership.user_id, membership.company_id, membership.role) == (
+                owner_id, mock_company.id, UserRole.owner
+            )
 
 
 @pytest.mark.asyncio
@@ -252,6 +261,14 @@ async def test_onboard_company_success(company_service, mock_db):
         )
         assert invitation.user_id == mock_owner.id
         assert invitation.token_hash == hash_token("aegis_inv_raw-token")
+        membership = next(
+            call.args[0]
+            for call in mock_db.add.call_args_list
+            if isinstance(call.args[0], WorkspaceMembership)
+        )
+        assert (membership.user_id, membership.company_id, membership.role) == (
+            mock_owner.id, mock_company.id, UserRole.owner
+        )
         assert invitation.token_hash != "aegis_inv_raw-token"
         assert invitation.expires_at is not None
         mock_send_invitation.assert_called_once_with(
@@ -400,7 +417,7 @@ async def test_create_user_success(company_service, mock_db):
         mock_user.id = uuid.uuid4()
         mock_user_cls.return_value = mock_user
         company_id = uuid.uuid4()
-        company = Company(id=company_id, name="Acme Corp")
+        company = Company(id=company_id, name="Acme Corp", visibility="shared")
 
         # Mock metadata for hijacking
         mock_context = MagicMock()
@@ -474,9 +491,9 @@ def test_list_users_includes_all_company_owners(company_service, mock_db):
         role=UserRole.owner,
         is_active=True,
     )
-    mock_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
-        owner_one,
-        owner_two,
+    mock_db.query.return_value.join.return_value.filter.return_value.order_by.return_value.all.return_value = [
+        (owner_one, UserRole.owner),
+        (owner_two, UserRole.owner),
     ]
 
     users = company_service._list_entities_db_sync(
@@ -503,8 +520,8 @@ def test_list_users_marks_inactive_collaborators(company_service, mock_db):
         role=UserRole.viewer,
         is_active=False,
     )
-    mock_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
-        inactive_user,
+    mock_db.query.return_value.join.return_value.filter.return_value.order_by.return_value.all.return_value = [
+        (inactive_user, UserRole.viewer),
     ]
 
     users = company_service._list_entities_db_sync(
@@ -581,7 +598,9 @@ async def test_owner_updates_tenant_user_role(company_service, mock_db):
         password_hash="hash",
         role=UserRole.viewer,
     )
-    mock_db.query.return_value.filter.return_value.first.return_value = target_user
+    membership = WorkspaceMembership(user_id=target_user_id, company_id=company_id, role=UserRole.viewer)
+    membership.user = target_user
+    mock_db.get.return_value = membership
 
     context = MagicMock()
     context.peer.return_value = "127.0.0.1"
@@ -603,7 +622,8 @@ async def test_owner_updates_tenant_user_role(company_service, mock_db):
         )
 
     assert response.id == str(target_user_id)
-    assert target_user.role == UserRole.operateur
+    assert membership.role == UserRole.operateur
+    assert target_user.role == UserRole.viewer
     assert mock_db.commit.call_count == 2
 
 
@@ -697,7 +717,10 @@ async def test_owner_deactivates_tenant_user(company_service, mock_db):
         password_hash="hash",
         role=UserRole.viewer,
     )
-    mock_db.query.return_value.filter.return_value.first.return_value = target_user
+    membership = WorkspaceMembership(user_id=target_user_id, company_id=company_id, role=UserRole.viewer)
+    membership.user = target_user
+    mock_db.get.return_value = membership
+    mock_db.query.return_value.filter.return_value.count.return_value = 1
 
     context = MagicMock()
     context.peer.return_value = "127.0.0.1"
@@ -735,7 +758,9 @@ async def test_owner_deactivates_another_owner(company_service, mock_db):
         password_hash="hash",
         role=UserRole.owner,
     )
-    mock_db.query.return_value.filter.return_value.first.return_value = target_owner
+    membership = WorkspaceMembership(user_id=target_owner_id, company_id=company_id, role=UserRole.owner)
+    membership.user = target_owner
+    mock_db.get.return_value = membership
 
     context = MagicMock()
     context.peer.return_value = "127.0.0.1"
@@ -755,9 +780,9 @@ async def test_owner_deactivates_another_owner(company_service, mock_db):
             company_pb2.CreateCompanyRequest(name=str(target_owner_id)), context
         )
 
-    assert response.id == str(target_owner_id)
-    assert target_owner.is_active is False
-    assert mock_db.commit.call_count == 2
+    assert response.id == ""
+    assert target_owner.is_active is None or target_owner.is_active is True
+    context.set_code.assert_called_with(grpc.StatusCode.PERMISSION_DENIED)
 
 
 @pytest.mark.asyncio
@@ -775,7 +800,9 @@ async def test_superadmin_deactivates_company_owner_linked_by_owner_id(
         role=UserRole.owner,
         is_active=True,
     )
-    mock_db.query.return_value.filter.return_value.first.return_value = target_owner
+    membership = WorkspaceMembership(user_id=target_owner_id, company_id=company_id, role=UserRole.owner)
+    membership.user = target_owner
+    mock_db.get.return_value = membership
 
     context = MagicMock()
     context.peer.return_value = "127.0.0.1"
@@ -796,9 +823,9 @@ async def test_superadmin_deactivates_company_owner_linked_by_owner_id(
             company_pb2.CreateCompanyRequest(name=str(target_owner_id)), context
         )
 
-    assert response.id == str(target_owner_id)
-    assert target_owner.is_active is False
-    assert mock_db.commit.call_count == 2
+    assert response.id == ""
+    assert target_owner.is_active is True
+    context.set_code.assert_called_with(grpc.StatusCode.PERMISSION_DENIED)
 
 
 @pytest.mark.asyncio
@@ -814,7 +841,10 @@ async def test_owner_reactivates_tenant_user(company_service, mock_db):
         role=UserRole.viewer,
         is_active=False,
     )
-    mock_db.query.return_value.filter.return_value.first.return_value = target_user
+    membership = WorkspaceMembership(user_id=target_user_id, company_id=company_id, role=UserRole.viewer)
+    membership.user = target_user
+    mock_db.get.return_value = membership
+    mock_db.query.return_value.filter.return_value.count.return_value = 1
 
     context = MagicMock()
     context.peer.return_value = "127.0.0.1"

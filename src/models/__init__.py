@@ -8,6 +8,8 @@ from models.audit_log import AuditLog
 from models.onboarding_invitation import OnboardingInvitation
 from models.token_ledger import TokenLedger
 from models.agent import Agent
+from models.workspace_membership import WorkspaceMembership
+from models.workspace_invitation import WorkspaceInvitation
 
 __all__ = [
     "Base",
@@ -24,4 +26,6 @@ __all__ = [
     "OnboardingInvitation",
     "TokenLedger",
     "Agent",
+    "WorkspaceMembership",
+    "WorkspaceInvitation",
 ]

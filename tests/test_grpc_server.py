@@ -309,3 +309,23 @@ async def test_scan_service_watch_status(mock_get_db):
         assert response.scan_id == "test-id"
         assert response.status == "COMPLETED"
         break  # Only expect one for this test
+
+
+@pytest.mark.asyncio
+async def test_scan_service_watch_all_ignores_other_workspace():
+    from grpc_services.broadcaster import broadcaster
+
+    servicer = ScanService(AsyncMock())
+    servicer._get_scan_status_db = MagicMock(
+        side_effect=lambda scan_id, company_id: ("RUNNING",) if scan_id == "own-scan" and company_id == "test-company" else None
+    )
+    stream = servicer.WatchScanStatus(scan_pb2.WatchScanStatusRequest(), MockContext())
+    next_update = asyncio.create_task(anext(stream))
+    await asyncio.sleep(0)
+    broadcaster.broadcast("scan", ("foreign-scan", "COMPLETED"))
+    broadcaster.broadcast("scan", ("own-scan", "RUNNING"))
+    try:
+        response = await asyncio.wait_for(next_update, 1)
+        assert (response.scan_id, response.status) == ("own-scan", "RUNNING")
+    finally:
+        await stream.aclose()

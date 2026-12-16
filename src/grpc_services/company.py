@@ -10,6 +10,8 @@ from config.db import get_session_factory
 from models.company import Company
 from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserRole, UserActivationStatus
+from models.workspace_membership import WorkspaceMembership
+from models.workspace_invitation import WorkspaceInvitation
 from sqlalchemy import String, or_, select
 from sqlalchemy.orm import joinedload
 from grpc_services.utils import with_identity
@@ -24,6 +26,9 @@ from utils.token_utils import generate_agent_token, generate_opaque_token, hash_
 from models.audit_log import AuditLog
 import uuid
 import json
+from html import escape
+from urllib.parse import urlencode
+from config.config import FRONTEND_BASE_URL
 
 logger = logging.getLogger(__name__)
 ONBOARDING_INVITATION_TTL_HOURS = 72
@@ -74,6 +79,264 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         if self._session_factory is None:
             self._session_factory = get_session_factory()
         return self._session_factory
+
+    @staticmethod
+    def _workspace_summary(membership, active_id):
+        company = membership.company
+        return company_pb2.WorkspaceSummary(
+            id=str(company.id), name=company.name, visibility=company.visibility,
+            role=membership.role.value, active=str(company.id) == str(active_id),
+        )
+
+    @with_identity(verified_only=True)
+    async def ListWorkspaces(self, request, context, identity):
+        def load():
+            with self.session_factory() as db:
+                memberships = db.query(WorkspaceMembership).options(
+                    joinedload(WorkspaceMembership.company)
+                ).filter(WorkspaceMembership.user_id == uuid.UUID(identity["user_id"])).all()
+                return company_pb2.ListWorkspacesResponse(workspaces=[
+                    self._workspace_summary(m, identity.get("company_id")) for m in memberships
+                ])
+        return await asyncio.to_thread(load)
+
+    @with_identity(verified_only=True)
+    async def CreateWorkspace(self, request, context, identity):
+        name = request.name.strip()
+        if not name or len(name) > 255 or request.visibility not in ("private", "shared"):
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.CreateWorkspaceResponse()
+
+        def create():
+            with self.session_factory() as db:
+                user = db.get(User, uuid.UUID(identity["user_id"]))
+                if not user or not user.is_active:
+                    return None
+                company = Company(name=name, visibility=request.visibility, owner_id=user.id, token_balance=0)
+                db.add(company)
+                db.flush()
+                membership = WorkspaceMembership(user_id=user.id, company_id=company.id, role=UserRole.owner)
+                membership.company = company
+                db.add(membership)
+                summary = self._workspace_summary(membership, identity.get("company_id"))
+                db.commit()
+                return summary
+        summary = await asyncio.to_thread(create)
+        if summary is None:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            return company_pb2.CreateWorkspaceResponse()
+        return company_pb2.CreateWorkspaceResponse(workspace=summary)
+
+    @with_identity(verified_only=True)
+    async def SetWorkspaceVisibility(self, request, context, identity):
+        if request.visibility not in ("private", "shared"):
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.SetWorkspaceVisibilityResponse()
+
+        def convert():
+            with self.session_factory() as db:
+                company = db.query(Company).filter(
+                    Company.id == uuid.UUID(identity["company_id"])
+                ).with_for_update().first()
+                if not company or str(company.owner_id) != identity["user_id"]:
+                    return None, grpc.StatusCode.PERMISSION_DENIED
+                membership = db.get(WorkspaceMembership, (company.owner_id, company.id))
+                if not membership or membership.role != UserRole.owner:
+                    return None, grpc.StatusCode.PERMISSION_DENIED
+                if request.visibility == "private":
+                    members = db.query(WorkspaceMembership).filter(
+                        WorkspaceMembership.company_id == company.id
+                    ).count()
+                    if members != 1:
+                        return None, grpc.StatusCode.FAILED_PRECONDITION
+                    db.query(WorkspaceInvitation).filter(
+                        WorkspaceInvitation.company_id == company.id,
+                        WorkspaceInvitation.consumed_at.is_(None),
+                    ).delete(synchronize_session=False)
+                company.visibility = request.visibility
+                summary = self._workspace_summary(membership, identity["company_id"])
+                db.commit()
+                return summary, None
+        summary, error = await asyncio.to_thread(convert)
+        if error:
+            context.set_code(error)
+            return company_pb2.SetWorkspaceVisibilityResponse()
+        return company_pb2.SetWorkspaceVisibilityResponse(workspace=summary)
+
+    @staticmethod
+    def _workspace_member(membership):
+        return company_pb2.WorkspaceMember(
+            user_id=str(membership.user_id), email=membership.user.email,
+            role=membership.role.value,
+        )
+
+    @with_identity(verified_only=True)
+    async def InviteWorkspaceMember(self, request, context, identity):
+        email = request.email.strip().lower()
+        if not email or len(email) > 255 or "@" not in email or request.role not in ("viewer", "operateur"):
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.InviteWorkspaceMemberResponse()
+
+        def invite():
+            with self.session_factory() as db:
+                company = db.query(Company).filter(
+                    Company.id == uuid.UUID(identity["company_id"])
+                ).with_for_update().first()
+                if not company or str(company.owner_id) != identity["user_id"] or not db.get(
+                    WorkspaceMembership, (company.owner_id, company.id)
+                ):
+                    return None, None, grpc.StatusCode.PERMISSION_DENIED
+                if company.visibility != "shared":
+                    return None, None, grpc.StatusCode.FAILED_PRECONDITION
+                user = db.query(User).filter(User.email == email).first()
+                if user and db.get(WorkspaceMembership, (user.id, company.id)):
+                    return None, None, grpc.StatusCode.ALREADY_EXISTS
+                token = generate_opaque_token("aegis_ws_")
+                db.add(WorkspaceInvitation(
+                    company_id=company.id, email=email, role=UserRole(request.role),
+                    token_hash=hash_token(token),
+                    expires_at=datetime.now(timezone.utc) + timedelta(hours=ONBOARDING_INVITATION_TTL_HOURS),
+                    invited_by=uuid.UUID(identity["user_id"]),
+                ))
+                db.commit()
+                return token, company.name, None
+
+        token, company_name, error = await asyncio.to_thread(invite)
+        if error:
+            context.set_code(error)
+            return company_pb2.InviteWorkspaceMemberResponse()
+        url = f"{FRONTEND_BASE_URL.rstrip('/')}/workspace-invitation?{urlencode({'token': token})}"
+        try:
+            await asyncio.to_thread(
+                self.email_service.send_email, email, f"Invitation à {company_name}",
+                f'<p>Rejoignez {escape(company_name)} : <a href="{escape(url, quote=True)}">Accepter l’invitation</a></p>',
+                f"Rejoignez {company_name} : {url}",
+            )
+        except Exception:
+            logger.exception("Failed to send workspace invitation")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return company_pb2.InviteWorkspaceMemberResponse()
+        return company_pb2.InviteWorkspaceMemberResponse(invitation_token=token)
+
+    @with_identity(verified_only=True)
+    async def AcceptWorkspaceInvitation(self, request, context, identity):
+        if not request.invitation_token:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.AcceptWorkspaceInvitationResponse()
+
+        def accept():
+            with self.session_factory() as db:
+                invitation = db.query(WorkspaceInvitation).filter(
+                    WorkspaceInvitation.token_hash == hash_token(request.invitation_token)
+                ).first()
+                if not invitation:
+                    return None, grpc.StatusCode.INVALID_ARGUMENT
+                company = db.query(Company).filter(
+                    Company.id == invitation.company_id
+                ).with_for_update().first()
+                db.refresh(invitation)
+                expiry = invitation.expires_at
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                if invitation.consumed_at or expiry <= datetime.now(timezone.utc) or company.visibility != "shared":
+                    return None, grpc.StatusCode.INVALID_ARGUMENT
+                user = db.get(User, uuid.UUID(identity["user_id"]))
+                if not user or not user.is_active or user.email.lower() != invitation.email:
+                    return None, grpc.StatusCode.PERMISSION_DENIED
+                if db.get(WorkspaceMembership, (user.id, company.id)):
+                    return None, grpc.StatusCode.ALREADY_EXISTS
+                membership = WorkspaceMembership(user_id=user.id, company_id=company.id, role=invitation.role)
+                membership.company = company
+                db.add(membership)
+                invitation.consumed_at = datetime.now(timezone.utc)
+                summary = self._workspace_summary(membership, identity.get("company_id"))
+                db.commit()
+                return summary, None
+
+        summary, error = await asyncio.to_thread(accept)
+        if error:
+            context.set_code(error)
+            return company_pb2.AcceptWorkspaceInvitationResponse()
+        return company_pb2.AcceptWorkspaceInvitationResponse(workspace=summary)
+
+    @with_identity(verified_only=True)
+    async def ListWorkspaceMembers(self, request, context, identity):
+        def load():
+            with self.session_factory() as db:
+                company_id = uuid.UUID(identity["company_id"])
+                if not db.get(WorkspaceMembership, (uuid.UUID(identity["user_id"]), company_id)):
+                    return None
+                return [self._workspace_member(member) for member in db.query(WorkspaceMembership).options(
+                    joinedload(WorkspaceMembership.user)
+                ).filter(WorkspaceMembership.company_id == company_id).all()]
+
+        members = await asyncio.to_thread(load)
+        if members is None:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+            return company_pb2.ListWorkspaceMembersResponse()
+        return company_pb2.ListWorkspaceMembersResponse(members=members)
+
+    @with_identity(verified_only=True)
+    async def UpdateWorkspaceMember(self, request, context, identity):
+        if request.role not in ("viewer", "operateur"):
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.UpdateWorkspaceMemberResponse()
+        try:
+            target_id = uuid.UUID(request.user_id)
+        except ValueError:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.UpdateWorkspaceMemberResponse()
+
+        def update():
+            with self.session_factory() as db:
+                company = db.query(Company).filter(Company.id == uuid.UUID(identity["company_id"])).with_for_update().first()
+                if not company or company.visibility != "shared" or str(company.owner_id) != identity["user_id"]:
+                    return None, grpc.StatusCode.PERMISSION_DENIED
+                member = db.get(WorkspaceMembership, (target_id, company.id))
+                if not member:
+                    return None, grpc.StatusCode.NOT_FOUND
+                if target_id == company.owner_id:
+                    return None, grpc.StatusCode.FAILED_PRECONDITION
+                member.role = UserRole(request.role)
+                result = self._workspace_member(member)
+                db.commit()
+                return result, None
+
+        member, error = await asyncio.to_thread(update)
+        if error:
+            context.set_code(error)
+            return company_pb2.UpdateWorkspaceMemberResponse()
+        return company_pb2.UpdateWorkspaceMemberResponse(member=member)
+
+    @with_identity(verified_only=True)
+    async def RemoveWorkspaceMember(self, request, context, identity):
+        try:
+            target_id = uuid.UUID(request.user_id)
+        except ValueError:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.RemoveWorkspaceMemberResponse()
+
+        def remove():
+            with self.session_factory() as db:
+                company = db.query(Company).filter(Company.id == uuid.UUID(identity["company_id"])).with_for_update().first()
+                if not company or company.visibility != "shared" or str(company.owner_id) != identity["user_id"]:
+                    return grpc.StatusCode.PERMISSION_DENIED
+                if target_id == company.owner_id:
+                    return grpc.StatusCode.FAILED_PRECONDITION
+                member = db.get(WorkspaceMembership, (target_id, company.id))
+                if not member:
+                    return grpc.StatusCode.NOT_FOUND
+                db.delete(member)
+                user = db.get(User, target_id)
+                if user.company_id == company.id:
+                    user.company_id = None
+                db.commit()
+                return None
+
+        error = await asyncio.to_thread(remove)
+        if error:
+            context.set_code(error)
+        return company_pb2.RemoveWorkspaceMemberResponse(success=error is None)
 
     def _resolve_agent_token_company_id(self, request_company_id: str, identity):
         role = identity["role"]
@@ -225,6 +488,9 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
                 # Update user's company_id
                 owner.company_id = new_company.id
+                db.add(WorkspaceMembership(
+                    user_id=owner.id, company_id=new_company.id, role=UserRole.owner
+                ))
 
                 db.commit()
                 # Broadcast company creation
@@ -283,6 +549,9 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 )
                 db.add(new_owner)
                 db.flush()  # Get Owner ID
+                db.add(WorkspaceMembership(
+                    user_id=new_owner.id, company_id=new_company.id, role=UserRole.owner
+                ))
 
                 # 5. Generate first-login invitation token.
                 invitation_token = generate_opaque_token("aegis_inv_")
@@ -478,18 +747,11 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
     ):
         with self.session_factory() as db:
             if action == "list-users":
-                # User search logic
-                query = db.query(User)
+                query = db.query(User, WorkspaceMembership.role).join(
+                    WorkspaceMembership, WorkspaceMembership.user_id == User.id
+                )
                 if company_id:
-                    owner_id_subquery = select(Company.owner_id).where(
-                        Company.id == company_id
-                    )
-                    query = query.filter(
-                        or_(
-                            User.company_id == company_id,
-                            User.id == owner_id_subquery.scalar_subquery(),
-                        )
-                    )
+                    query = query.filter(WorkspaceMembership.company_id == company_id)
                 if search_query:
                     query = query.filter(
                         (User.name.ilike(f"%{search_query}%"))
@@ -498,15 +760,13 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                     )
                 users = query.order_by(User.name.asc()).all()
                 result = []
-                for u in users:
+                for u, membership_role in users:
                     summary_kwargs = {
                         "id": str(u.id),
                         "name": u.name,
                         "owner_id": str(u.company_id) if u.company_id else "",
                         "owner_email": u.email,
-                        "deployment_token": u.role
-                        if isinstance(u.role, str)
-                        else u.role.value,
+                        "deployment_token": membership_role.value,
                         "member_count": 0,
                         "org_type": 8 if u.is_active else 0,
                     }
@@ -587,6 +847,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             company = db.query(Company).filter(Company.id == company_id).first()
             if not company:
                 return None, None, None, "Company not found"
+            if company.visibility != "shared":
+                return None, None, None, "Invitations require a shared workspace"
 
             try:
                 user_role = UserRole(role)
@@ -606,6 +868,9 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 )
                 db.add(new_user)
                 db.flush()
+                db.add(WorkspaceMembership(
+                    user_id=new_user.id, company_id=company.id, role=user_role
+                ))
 
                 invitation_token = generate_opaque_token("aegis_inv_")
                 invitation = OnboardingInvitation(
@@ -629,55 +894,45 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         requester_id = str(identity.get("user_id") or "")
         if requester_id and requester_id == str(user_id):
             return None, "Cannot update your own role"
+        if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(company_id) != str(identity.get("company_id")):
+            return None, "User not found"
 
         with self.session_factory() as db:
             user_role, role_error = self._validate_managed_user_role(role, identity)
             if role_error:
                 return None, role_error
 
-            owner_id_subquery = select(Company.owner_id).where(Company.id == company_id)
-            user = (
-                db.query(User)
-                .filter(
-                    User.id == user_id,
-                    or_(
-                        User.company_id == company_id,
-                        User.id == owner_id_subquery.scalar_subquery(),
-                    ),
-                )
-                .first()
-            )
-            if not user:
+            membership = db.get(WorkspaceMembership, (user_id, company_id))
+            if not membership:
                 return None, "User not found"
-
-            user.role = user_role
+            if membership.role == UserRole.owner:
+                return None, "Owners cannot change their role"
+            membership.role = user_role
             db.commit()
             broadcaster.broadcast(
-                "team", ("USER_UPDATED", str(company_id), str(user.id), user.name or "")
+                "team", ("USER_UPDATED", str(company_id), str(user_id), membership.user.name or "")
             )
-            return str(user.id), None
+            return str(user_id), None
 
     def _set_user_active_db_sync(self, user_id, company_id, identity, is_active):
         requester_id = str(identity.get("user_id") or "")
         if requester_id and requester_id == str(user_id):
             return None, "Cannot change your own account status"
+        if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(company_id) != str(identity.get("company_id")):
+            return None, "User not found"
 
         with self.session_factory() as db:
-            owner_id_subquery = select(Company.owner_id).where(Company.id == company_id)
-            user = (
-                db.query(User)
-                .filter(
-                    User.id == user_id,
-                    or_(
-                        User.company_id == company_id,
-                        User.id == owner_id_subquery.scalar_subquery(),
-                    ),
-                )
-                .first()
-            )
-            if not user:
+            membership = db.get(WorkspaceMembership, (user_id, company_id))
+            if not membership:
                 return None, "User not found"
+            if membership.role == UserRole.owner:
+                return None, "Owners cannot change their account status"
+            if db.query(WorkspaceMembership).filter(
+                WorkspaceMembership.user_id == user_id
+            ).count() > 1:
+                return None, "Cannot change account status across workspaces"
 
+            user = membership.user
             user.is_active = is_active
             db.commit()
             event_type = "USER_REACTIVATED" if is_active else "USER_DEACTIVATED"

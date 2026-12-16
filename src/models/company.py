@@ -19,7 +19,10 @@ class Company(Base):
     __tablename__ = "companies"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    name: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    visibility: Mapped[str] = mapped_column(
+        String(10), nullable=False, server_default=text("'private'"), default="private"
+    )
     logo_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     deployment_token: Mapped[Optional[str]] = mapped_column(
         String(255), unique=True, nullable=True
@@ -51,6 +54,9 @@ class Company(Base):
 
     members: Mapped[List[User]] = relationship(
         "User", primaryjoin="Company.id == User.company_id", back_populates="company"
+    )
+    memberships: Mapped[List[WorkspaceMembership]] = relationship(
+        "WorkspaceMembership", back_populates="company", cascade="all, delete-orphan"
     )
 
     agents: Mapped[List[Agent]] = relationship(

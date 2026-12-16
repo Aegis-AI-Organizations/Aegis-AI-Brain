@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegis-ai.fr/schemas/finding.schema.json",
+  "title": "Aegis AI Finding",
+  "description": "Executable form of the structured proof contract v1.0.0 (Aegis-AI-Proto/docs/fr/proof-contract.md). One schema for every producer (Worker-Pentest, Agent-Crew). Validated at Worker output and at Brain ingestion. 'source' and 'proof_level' are optional on the wire (the Brain fills/recomputes them per contract §2 compatibility note) but, when present, must be contract values. Extra keys are allowed everywhere (contract §2.1, §3.1: 'Tout autre champ PEUT être présent').",
+  "type": "object",
+  "required": [
+    "vuln_type",
+    "severity",
+    "target_endpoint",
+    "description",
+    "evidences"
+  ],
+  "properties": {
+    "vuln_type": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Vulnerability class label (contract §2.2). Non-empty."
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"],
+      "description": "Exactly one uppercase value (contract §2.1)."
+    },
+    "target_endpoint": {
+      "type": "string",
+      "description": "Absolute URL of the attacked endpoint, scheme included, without the payload value. MAY be empty but MUST be present (contract §2.1)."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable explanation. Non-empty."
+    },
+    "evidences": {
+      "type": "array",
+      "description": "Tool calls and what they returned (contract §3). At least one element once proof_level is 'detected' or 'exploited'.",
+      "items": { "$ref": "#/$defs/evidence" }
+    },
+    "source": {
+      "type": "string",
+      "enum": ["worker-pentest", "agent-crew"],
+      "description": "Producer channel (contract §2.1). Optional on the wire; the Brain sets it from the channel when absent."
+    },
+    "proof_level": {
+      "type": "string",
+      "enum": ["exploited", "detected", "unverified"],
+      "description": "Proof level (contract §4). Optional on the wire; the Brain recomputes it and only ever downgrades a declared value (§4.2)."
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["CONFIRMED", "LIKELY", "SUSPECTED"],
+      "description": "Certainty of the interpretation, independent of proof_level (contract §2.1). Optional."
+    },
+    "loot_proof": {
+      "type": "string",
+      "description": "Convenience copy; ignored by the Brain on write (contract §2.1, §5). Proof MUST live in evidences[].loot_data."
+    },
+    "exfiltrated_data": {
+      "type": "array",
+      "description": "Convenience copy; ignored by the Brain on write (contract §2.1, §5)."
+    },
+    "remediation": {
+      "type": "string",
+      "description": "Optional remediation guidance; the Brain backfills it by vuln_type when absent."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "proof_level": { "enum": ["detected", "exploited"] }
+        },
+        "required": ["proof_level"]
+      },
+      "then": {
+        "properties": {
+          "evidences": { "minItems": 1 }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "description": "One tool call and what it returned (contract §3).",
+      "required": ["payload_used", "loot_data"],
+      "properties": {
+        "payload_used": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact payload sent to the target, or the exact tool call. Non-empty (contract §3)."
+        },
+        "loot_data": { "$ref": "#/$defs/loot_data" }
+      }
+    },
+    "loot_data": {
+      "type": "object",
+      "description": "The only source of truth of the proof; the only field persisted (contract §3.1). Extra keys (request, transport, raw_output, exfiltration, sql_error, http_status_code, response_excerpt, seed_flag_*, …) are allowed.",
+      "required": ["tool", "status"],
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tool that produced the observation (sqli-probe, sqlmap, nikto, nuclei, a CrewAI tool name, …)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["SUCCESS", "ERROR", "UNVERIFIED"],
+          "description": "SUCCESS: tool ran and observed the target. ERROR: tool failed. UNVERIFIED: Crew excerpt not found in real tool output (contract §3.1, §4.2)."
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["CONFIRMED", "LIKELY", "SUSPECTED", "N/A"],
+          "description": "Optional confidence of the observation."
+        }
+      }
+    }
+  }
+}

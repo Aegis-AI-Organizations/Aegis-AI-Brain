@@ -14,6 +14,7 @@ from activities.db_activities import (
 from activities.attack_targets import identify_attack_targets
 from activities.sandbox_topology import build_sandbox_topology
 from activities.minio_artifacts import download_minio_artifact
+from activities.findings_schema import validate_findings_schema
 from config.config import BRAIN_TASK_QUEUE
 from services.temporal_client_holder import set_temporal_client
 
@@ -38,6 +39,7 @@ async def start_worker(client):
             identify_attack_targets,
             build_sandbox_topology,
             download_minio_artifact,
+            validate_findings_schema,
         ],
         activity_executor=ThreadPoolExecutor(max_workers=10),
     )

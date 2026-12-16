@@ -48,6 +48,11 @@ async def mock_save_vulnerabilities(scan_id: str, vulnerabilities: list) -> str:
     return f"Saved {len(vulnerabilities)} vulnerabilities for {scan_id}"
 
 
+@activity.defn(name="validate_findings_schema")
+async def mock_validate_findings_schema(report: dict) -> list:
+    return []
+
+
 @activity.defn(name="generate_and_store_pdf_report")
 async def mock_generate_and_store_pdf_report(
     scan_id: str, vulnerabilities: list, crew_report_markdown: str = ""
@@ -281,6 +286,7 @@ async def test_pentest_workflow_success():
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_run_pentest,
@@ -334,6 +340,7 @@ async def test_pentest_workflow_failure():
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_run_pentest,
@@ -377,6 +384,7 @@ async def test_graph_driven_pentest_workflow_success():
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -467,6 +475,7 @@ async def test_graph_driven_pentest_workflow_degrades_crewai_when_no_worker_take
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -519,6 +528,7 @@ async def test_graph_driven_pentest_workflow_continues_when_crewai_returns_faile
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -600,6 +610,7 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_worker
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -649,6 +660,7 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_crew_fail
                 mock_update_scan_crew_report,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -913,6 +925,7 @@ async def test_graph_workflow_pentests_deployer_endpoint_not_graph_host():
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
             ],
         ):
@@ -1083,6 +1096,7 @@ async def test_graph_driven_workflow_downloads_minio_artifact_before_deploying()
                 mock_save_vulnerabilities,
                 mock_update_scan_crew_report,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_minio_artifact,
                 mock_identify_attack_targets,
@@ -1142,6 +1156,7 @@ async def test_pentest_workflow_rejects_invalid_topology_before_create_sandbox()
                 mock_update_scan_status,
                 mock_save_vulnerabilities,
                 mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
                 mock_seed_target_databases,
                 mock_download_invalid_topology_artifact,
                 mock_run_pentest,

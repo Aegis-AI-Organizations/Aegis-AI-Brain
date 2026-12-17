@@ -7,6 +7,7 @@ import aegis.v2.scan_pb2 as scan_pb2
 import aegis.v2.scan_pb2_grpc as scan_pb2_grpc
 from .utils import to_pb_timestamp, with_identity
 from .broadcaster import broadcaster
+from .billing import BillingService, PRICING_MATRIX
 from config.config import BRAIN_TASK_QUEUE
 from models.audit_log import AuditLog
 from config.db import get_session_factory
@@ -47,14 +48,15 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
     def __init__(self, temporal_client):
         self.temporal_client = temporal_client
         self.session_factory = get_session_factory()
+        self.billing_service = BillingService()
 
-    def _start_scan_db(self, scan_id, workflow_id, target_image, company_id):
+    def _start_scan_db(self, scan_id, workflow_id, target_image, company_id, estimated_cost):
         conn = get_db_connection()
         try:
             cur = conn.cursor()
             cur.execute(
-                "INSERT INTO scans (id, company_id, temporal_workflow_id, target_image, status) VALUES (%s, %s, %s, %s, 'PENDING') RETURNING started_at",
-                (scan_id, company_id, workflow_id, target_image),
+                "INSERT INTO scans (id, company_id, temporal_workflow_id, target_image, estimated_cost, status) VALUES (%s, %s, %s, %s, %s, 'PENDING') RETURNING started_at",
+                (scan_id, company_id, workflow_id, target_image, estimated_cost),
             )
             started_at = cur.fetchone()[0]
             conn.commit()
@@ -96,13 +98,40 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         workflow_id = f"graph-pentest-workflow-{scan_id}"
 
         persisted_target_image = normalize_persisted_target_image(request.target_image)
+
+        try:
+            workload_count = await self._resolve_workload_count(
+                request.target_image, company_id
+            )
+        except Exception:
+            logger.exception("Failed to resolve workload count for scan cost")
+            await context.abort(grpc.StatusCode.INTERNAL, "Failed to resolve scan cost")
+        estimated_cost = workload_count * PRICING_MATRIX["WEBAPP"]
+
         started_at = await asyncio.to_thread(
             self._start_scan_db,
             scan_id,
             workflow_id,
             persisted_target_image,
             company_id,
+            estimated_cost,
         )
+
+        balance, error = await asyncio.to_thread(
+            self.billing_service._adjust_tokens_db_sync,
+            company_id,
+            -estimated_cost,
+            "SCAN_START",
+            scan_id,
+        )
+        if error:
+            await asyncio.to_thread(self._update_scan_status_db, scan_id, "FAILED")
+            status_code = (
+                grpc.StatusCode.FAILED_PRECONDITION
+                if "Insufficient" in error
+                else grpc.StatusCode.INTERNAL
+            )
+            await context.abort(status_code, error)
 
         # Log to Audit Trail
         try:
@@ -114,7 +143,10 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
                     target_type="SCAN",
                     target_id=scan_id,
                     ip_address=context.peer(),
-                    details={"target_image": request.target_image},
+                    details={
+                        "target_image": request.target_image,
+                        "estimated_cost": estimated_cost,
+                    },
                 )
                 db.add(audit)
                 db.commit()
@@ -124,13 +156,20 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         try:
             await self.temporal_client.start_workflow(
                 "GraphDrivenPentestWorkflow",
-                args=[scan_id, request.target_image, company_id],
+                args=[scan_id, request.target_image, company_id, "", estimated_cost],
                 id=workflow_id,
                 task_queue=BRAIN_TASK_QUEUE,
             )
         except Exception as e:
             logger.error(f"Failed to start workflow: {e}")
             await asyncio.to_thread(self._update_scan_status_db, scan_id, "FAILED")
+            await asyncio.to_thread(
+                self.billing_service._adjust_tokens_db_sync,
+                company_id,
+                estimated_cost,
+                "SCAN_START_WORKFLOW_FAILURE_REFUND",
+                scan_id,
+            )
             await context.abort(grpc.StatusCode.INTERNAL, "Failed to start workflow")
 
         logger.info(

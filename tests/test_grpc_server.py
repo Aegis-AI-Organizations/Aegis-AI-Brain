@@ -44,11 +44,13 @@ async def test_ping_service():
 
 
 @pytest.mark.asyncio
+@patch("grpc_services.scans.BillingService._adjust_tokens_db_sync")
 @patch("grpc_services.scans.get_db_connection")
-async def test_scan_service_start(mock_get_db):
+async def test_scan_service_start(mock_get_db, mock_adjust):
     mock_conn = mock_get_db.return_value
     mock_cursor = mock_conn.cursor.return_value
     mock_cursor.fetchone.return_value = (datetime.now(),)
+    mock_adjust.return_value = (995, None)
 
     temporal_client = AsyncMock()
     servicer = ScanService(temporal_client)
@@ -62,14 +64,26 @@ async def test_scan_service_start(mock_get_db):
     assert args[0] == "GraphDrivenPentestWorkflow"
     assert kwargs["args"][1] == "nginx:latest"
     assert kwargs["args"][2] == "test-company"
+    assert kwargs["args"][3] == ""
+    assert kwargs["args"][4] == 5
+
+    mock_adjust.assert_called_once_with(
+        "test-company", -5, "SCAN_START", response.scan_id
+    )
 
 
 @pytest.mark.asyncio
+@patch("grpc_services.scans.BillingService._adjust_tokens_db_sync")
+@patch("grpc_services.scans.build_sandbox_topology")
 @patch("grpc_services.scans.get_db_connection")
-async def test_scan_service_start_persists_short_topology_target(mock_get_db):
+async def test_scan_service_start_persists_short_topology_target(
+    mock_get_db, mock_build_topology, mock_adjust
+):
     mock_conn = mock_get_db.return_value
     mock_cursor = mock_conn.cursor.return_value
     mock_cursor.fetchone.return_value = (datetime.now(),)
+    mock_build_topology.return_value = {"containers": [{}, {}]}
+    mock_adjust.return_value = (990, None)
 
     target_image = "topology:container-a,container-b"
 
@@ -85,14 +99,24 @@ async def test_scan_service_start_persists_short_topology_target(mock_get_db):
 
     _, kwargs = temporal_client.start_workflow.call_args
     assert kwargs["args"][1] == target_image
+    assert kwargs["args"][4] == 10
+    mock_adjust.assert_called_once_with(
+        "test-company", -10, "SCAN_START", response.scan_id
+    )
 
 
 @pytest.mark.asyncio
+@patch("grpc_services.scans.BillingService._adjust_tokens_db_sync")
+@patch("grpc_services.scans.build_sandbox_topology")
 @patch("grpc_services.scans.get_db_connection")
-async def test_scan_service_start_persists_long_topology_target(mock_get_db):
+async def test_scan_service_start_persists_long_topology_target(
+    mock_get_db, mock_build_topology, mock_adjust
+):
     mock_conn = mock_get_db.return_value
     mock_cursor = mock_conn.cursor.return_value
     mock_cursor.fetchone.return_value = (datetime.now(),)
+    mock_build_topology.return_value = {"containers": [{}, {}]}
+    mock_adjust.return_value = (990, None)
 
     target_ids = [f"container-{index:03d}" for index in range(40)]
     target_image = "topology:" + ",".join(target_ids)
@@ -110,6 +134,7 @@ async def test_scan_service_start_persists_long_topology_target(mock_get_db):
 
     _, kwargs = temporal_client.start_workflow.call_args
     assert kwargs["args"][1] == target_image
+    assert kwargs["args"][4] == 10
 
 
 @pytest.mark.asyncio
@@ -250,11 +275,13 @@ async def test_vulnerability_service_evidences(mock_get_db):
 
 
 @pytest.mark.asyncio
+@patch("grpc_services.scans.BillingService._adjust_tokens_db_sync")
 @patch("grpc_services.scans.get_db_connection")
-async def test_scan_service_start_failure_compensation(mock_get_db):
+async def test_scan_service_start_failure_compensation(mock_get_db, mock_adjust):
     mock_conn = mock_get_db.return_value
     mock_cursor = mock_conn.cursor.return_value
     mock_cursor.fetchone.return_value = (datetime.now(),)
+    mock_adjust.side_effect = [(995, None), (1000, None)]
 
     temporal_client = AsyncMock()
     temporal_client.start_workflow.side_effect = Exception("Temporal error")
@@ -267,6 +294,13 @@ async def test_scan_service_start_failure_compensation(mock_get_db):
         await servicer.StartScan(request, context)
     # Verify compensation update was called
     assert mock_cursor.execute.call_count >= 2
+
+    # Verify the debited amount was refunded, tied to the same scan_id
+    assert mock_adjust.call_count == 2
+    debit_call, refund_call = mock_adjust.call_args_list
+    assert debit_call.args[1] == -5
+    assert refund_call.args[1] == 5
+    assert refund_call.args[3] == debit_call.args[3]
 
 
 def test_parse_topology_target_ids_returns_none_for_plain_image():

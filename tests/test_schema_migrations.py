@@ -33,3 +33,12 @@ def test_scan_estimated_cost_migration_adds_column():
     migration = Path("alembic/versions/20261217_0003_scan_estimated_cost.py").read_text()
 
     assert 'sa.Column("estimated_cost", sa.Integer()' in migration
+
+
+def test_token_ledger_refund_unique_index_migration():
+    migration = Path(
+        "alembic/versions/20261217_0004_token_ledger_refund_unique.py"
+    ).read_text()
+
+    assert '"ix_token_ledger_scan_id_reason_unique"' in migration
+    assert "unique=True" in migration

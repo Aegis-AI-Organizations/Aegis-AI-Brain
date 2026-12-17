@@ -5,7 +5,7 @@ import grpc
 from aegis.v2 import company_pb2 as aegis_dot_v2_dot_company__pb2
 
 
-class CompanyServiceStub(object):
+class WorkspaceServiceStub(object):
     """CompanyService handles registration and administrative management of companies.
     """
 
@@ -16,83 +16,83 @@ class CompanyServiceStub(object):
             channel: A grpc.Channel.
         """
         self.ListWorkspaces = channel.unary_unary(
-                '/aegis.v2.CompanyService/ListWorkspaces',
+                '/aegis.v2.WorkspaceService/ListWorkspaces',
                 request_serializer=aegis_dot_v2_dot_company__pb2.ListWorkspacesRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.ListWorkspacesResponse.FromString,
                 _registered_method=True)
         self.CreateWorkspace = channel.unary_unary(
-                '/aegis.v2.CompanyService/CreateWorkspace',
+                '/aegis.v2.WorkspaceService/CreateWorkspace',
                 request_serializer=aegis_dot_v2_dot_company__pb2.CreateWorkspaceRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.CreateWorkspaceResponse.FromString,
                 _registered_method=True)
         self.SetWorkspaceVisibility = channel.unary_unary(
-                '/aegis.v2.CompanyService/SetWorkspaceVisibility',
+                '/aegis.v2.WorkspaceService/SetWorkspaceVisibility',
                 request_serializer=aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityResponse.FromString,
                 _registered_method=True)
         self.InviteWorkspaceMember = channel.unary_unary(
-                '/aegis.v2.CompanyService/InviteWorkspaceMember',
+                '/aegis.v2.WorkspaceService/InviteWorkspaceMember',
                 request_serializer=aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberResponse.FromString,
                 _registered_method=True)
         self.AcceptWorkspaceInvitation = channel.unary_unary(
-                '/aegis.v2.CompanyService/AcceptWorkspaceInvitation',
+                '/aegis.v2.WorkspaceService/AcceptWorkspaceInvitation',
                 request_serializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
                 _registered_method=True)
         self.ListWorkspaceMembers = channel.unary_unary(
-                '/aegis.v2.CompanyService/ListWorkspaceMembers',
+                '/aegis.v2.WorkspaceService/ListWorkspaceMembers',
                 request_serializer=aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersResponse.FromString,
                 _registered_method=True)
         self.UpdateWorkspaceMember = channel.unary_unary(
-                '/aegis.v2.CompanyService/UpdateWorkspaceMember',
+                '/aegis.v2.WorkspaceService/UpdateWorkspaceMember',
                 request_serializer=aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberResponse.FromString,
                 _registered_method=True)
         self.RemoveWorkspaceMember = channel.unary_unary(
-                '/aegis.v2.CompanyService/RemoveWorkspaceMember',
+                '/aegis.v2.WorkspaceService/RemoveWorkspaceMember',
                 request_serializer=aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberResponse.FromString,
                 _registered_method=True)
         self.CreateCompany = channel.unary_unary(
-                '/aegis.v2.CompanyService/CreateCompany',
+                '/aegis.v2.WorkspaceService/CreateCompany',
                 request_serializer=aegis_dot_v2_dot_company__pb2.CreateCompanyRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.CreateCompanyResponse.FromString,
                 _registered_method=True)
         self.ListCompanies = channel.unary_unary(
-                '/aegis.v2.CompanyService/ListCompanies',
+                '/aegis.v2.WorkspaceService/ListCompanies',
                 request_serializer=aegis_dot_v2_dot_company__pb2.ListCompaniesRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.ListCompaniesResponse.FromString,
                 _registered_method=True)
         self.OnboardCompany = channel.unary_unary(
-                '/aegis.v2.CompanyService/OnboardCompany',
+                '/aegis.v2.WorkspaceService/OnboardCompany',
                 request_serializer=aegis_dot_v2_dot_company__pb2.OnboardCompanyRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.OnboardCompanyResponse.FromString,
                 _registered_method=True)
         self.RotateAgentToken = channel.unary_unary(
-                '/aegis.v2.CompanyService/RotateAgentToken',
+                '/aegis.v2.WorkspaceService/RotateAgentToken',
                 request_serializer=aegis_dot_v2_dot_company__pb2.RotateAgentTokenRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.RotateAgentTokenResponse.FromString,
                 _registered_method=True)
         self.RevokeAgentToken = channel.unary_unary(
-                '/aegis.v2.CompanyService/RevokeAgentToken',
+                '/aegis.v2.WorkspaceService/RevokeAgentToken',
                 request_serializer=aegis_dot_v2_dot_company__pb2.RevokeAgentTokenRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.RevokeAgentTokenResponse.FromString,
                 _registered_method=True)
         self.WatchCompanyUpdates = channel.unary_stream(
-                '/aegis.v2.CompanyService/WatchCompanyUpdates',
+                '/aegis.v2.WorkspaceService/WatchCompanyUpdates',
                 request_serializer=aegis_dot_v2_dot_company__pb2.WatchCompanyUpdatesRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.WatchCompanyUpdatesResponse.FromString,
                 _registered_method=True)
         self.ListAuditLogs = channel.unary_unary(
-                '/aegis.v2.CompanyService/ListAuditLogs',
+                '/aegis.v2.WorkspaceService/ListAuditLogs',
                 request_serializer=aegis_dot_v2_dot_company__pb2.ListAuditLogsRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.ListAuditLogsResponse.FromString,
                 _registered_method=True)
 
 
-class CompanyServiceServicer(object):
+class WorkspaceServiceServicer(object):
     """CompanyService handles registration and administrative management of companies.
     """
 
@@ -198,7 +198,7 @@ class CompanyServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
 
-def add_CompanyServiceServicer_to_server(servicer, server):
+def add_WorkspaceServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'ListWorkspaces': grpc.unary_unary_rpc_method_handler(
                     servicer.ListWorkspaces,
@@ -277,13 +277,13 @@ def add_CompanyServiceServicer_to_server(servicer, server):
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'aegis.v2.CompanyService', rpc_method_handlers)
+            'aegis.v2.WorkspaceService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('aegis.v2.CompanyService', rpc_method_handlers)
+    server.add_registered_method_handlers('aegis.v2.WorkspaceService', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class CompanyService(object):
+class WorkspaceService(object):
     """CompanyService handles registration and administrative management of companies.
     """
 
@@ -301,7 +301,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/ListWorkspaces',
+            '/aegis.v2.WorkspaceService/ListWorkspaces',
             aegis_dot_v2_dot_company__pb2.ListWorkspacesRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.ListWorkspacesResponse.FromString,
             options,
@@ -328,7 +328,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/CreateWorkspace',
+            '/aegis.v2.WorkspaceService/CreateWorkspace',
             aegis_dot_v2_dot_company__pb2.CreateWorkspaceRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.CreateWorkspaceResponse.FromString,
             options,
@@ -355,7 +355,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/SetWorkspaceVisibility',
+            '/aegis.v2.WorkspaceService/SetWorkspaceVisibility',
             aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.SetWorkspaceVisibilityResponse.FromString,
             options,
@@ -382,7 +382,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/InviteWorkspaceMember',
+            '/aegis.v2.WorkspaceService/InviteWorkspaceMember',
             aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.InviteWorkspaceMemberResponse.FromString,
             options,
@@ -409,7 +409,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/AcceptWorkspaceInvitation',
+            '/aegis.v2.WorkspaceService/AcceptWorkspaceInvitation',
             aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
             options,
@@ -436,7 +436,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/ListWorkspaceMembers',
+            '/aegis.v2.WorkspaceService/ListWorkspaceMembers',
             aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersResponse.FromString,
             options,
@@ -463,7 +463,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/UpdateWorkspaceMember',
+            '/aegis.v2.WorkspaceService/UpdateWorkspaceMember',
             aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.UpdateWorkspaceMemberResponse.FromString,
             options,
@@ -490,7 +490,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/RemoveWorkspaceMember',
+            '/aegis.v2.WorkspaceService/RemoveWorkspaceMember',
             aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.RemoveWorkspaceMemberResponse.FromString,
             options,
@@ -517,7 +517,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/CreateCompany',
+            '/aegis.v2.WorkspaceService/CreateCompany',
             aegis_dot_v2_dot_company__pb2.CreateCompanyRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.CreateCompanyResponse.FromString,
             options,
@@ -544,7 +544,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/ListCompanies',
+            '/aegis.v2.WorkspaceService/ListCompanies',
             aegis_dot_v2_dot_company__pb2.ListCompaniesRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.ListCompaniesResponse.FromString,
             options,
@@ -571,7 +571,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/OnboardCompany',
+            '/aegis.v2.WorkspaceService/OnboardCompany',
             aegis_dot_v2_dot_company__pb2.OnboardCompanyRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.OnboardCompanyResponse.FromString,
             options,
@@ -598,7 +598,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/RotateAgentToken',
+            '/aegis.v2.WorkspaceService/RotateAgentToken',
             aegis_dot_v2_dot_company__pb2.RotateAgentTokenRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.RotateAgentTokenResponse.FromString,
             options,
@@ -625,7 +625,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/RevokeAgentToken',
+            '/aegis.v2.WorkspaceService/RevokeAgentToken',
             aegis_dot_v2_dot_company__pb2.RevokeAgentTokenRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.RevokeAgentTokenResponse.FromString,
             options,
@@ -652,7 +652,7 @@ class CompanyService(object):
         return grpc.experimental.unary_stream(
             request,
             target,
-            '/aegis.v2.CompanyService/WatchCompanyUpdates',
+            '/aegis.v2.WorkspaceService/WatchCompanyUpdates',
             aegis_dot_v2_dot_company__pb2.WatchCompanyUpdatesRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.WatchCompanyUpdatesResponse.FromString,
             options,
@@ -679,7 +679,7 @@ class CompanyService(object):
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/aegis.v2.CompanyService/ListAuditLogs',
+            '/aegis.v2.WorkspaceService/ListAuditLogs',
             aegis_dot_v2_dot_company__pb2.ListAuditLogsRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.ListAuditLogsResponse.FromString,
             options,

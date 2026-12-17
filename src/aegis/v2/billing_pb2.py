@@ -17,7 +17,7 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16\x61\x65gis/v2/billing.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"I\n\x14GetUsageStatsRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12\x12\n\x04\x64\x61ys\x18\x02 \x01(\x05R\x04\x64\x61ys\"E\n\x08UsageDay\x12\x12\n\x04\x64\x61te\x18\x01 \x01(\tR\x04\x64\x61te\x12%\n\x0etotal_consumed\x18\x02 \x01(\x03R\rtotalConsumed\"b\n\x15GetUsageStatsResponse\x12&\n\x04\x64\x61ys\x18\x01 \x03(\x0b\x32\x12.aegis.v2.UsageDayR\x04\x64\x61ys\x12!\n\x0ctotal_period\x18\x02 \x01(\x03R\x0btotalPeriod\"2\n\x11GetBalanceRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\"M\n\x12GetBalanceResponse\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12\x18\n\x07\x62\x61lance\x18\x02 \x01(\x03R\x07\x62\x61lance\"_\n\x10GetLedgerRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12\x14\n\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n\x06offset\x18\x03 \x01(\x05R\x06offset\"Z\n\x11GetLedgerResponse\x12/\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x15.aegis.v2.LedgerEntryR\x07\x65ntries\x12\x14\n\x05total\x18\x02 \x01(\x05R\x05total\"\xc0\x01\n\x0bLedgerEntry\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n\ncompany_id\x18\x02 \x01(\tR\tcompanyId\x12\x16\n\x06\x61mount\x18\x03 \x01(\x03R\x06\x61mount\x12\x16\n\x06reason\x18\x04 \x01(\tR\x06reason\x12\x17\n\x07scan_id\x18\x05 \x01(\tR\x06scanId\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\"d\n\x13\x41\x64justTokensRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12\x16\n\x06\x61mount\x18\x02 \x01(\x03R\x06\x61mount\x12\x16\n\x06reason\x18\x03 \x01(\tR\x06reason\"O\n\x14\x41\x64justTokensResponse\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12\x18\n\x07\x62\x61lance\x18\x02 \x01(\x03R\x07\x62\x61lance\"s\n\x15PreFlightCheckRequest\x12\x1d\n\ncompany_id\x18\x01 \x01(\tR\tcompanyId\x12;\n\rtarget_config\x18\x02 \x01(\x0b\x32\x16.aegis.v2.TargetConfigR\x0ctargetConfig\"i\n\x0cTargetConfig\x12\x19\n\x08ip_count\x18\x01 \x01(\x05R\x07ipCount\x12\x1b\n\tapi_count\x18\x02 \x01(\x05R\x08\x61piCount\x12!\n\x0cwebapp_count\x18\x03 \x01(\x05R\x0bwebappCount\"\x97\x01\n\x16PreFlightCheckResponse\x12-\n\x12sufficient_balance\x18\x01 \x01(\x08R\x11sufficientBalance\x12%\n\x0e\x65stimated_cost\x18\x02 \x01(\x03R\restimatedCost\x12\'\n\x0f\x63urrent_balance\x18\x03 \x01(\x03R\x0e\x63urrentBalance2\x95\x03\n\x0e\x42illingService\x12G\n\nGetBalance\x12\x1b.aegis.v2.GetBalanceRequest\x1a\x1c.aegis.v2.GetBalanceResponse\x12\x44\n\tGetLedger\x12\x1a.aegis.v2.GetLedgerRequest\x1a\x1b.aegis.v2.GetLedgerResponse\x12M\n\x0c\x41\x64justTokens\x12\x1d.aegis.v2.AdjustTokensRequest\x1a\x1e.aegis.v2.AdjustTokensResponse\x12S\n\x0ePreFlightCheck\x12\x1f.aegis.v2.PreFlightCheckRequest\x1a .aegis.v2.PreFlightCheckResponse\x12P\n\rGetUsageStats\x12\x1e.aegis.v2.GetUsageStatsRequest\x1a\x1f.aegis.v2.GetUsageStatsResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16\x61\x65gis/v2/billing.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"M\n\x14GetUsageStatsRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\x12\x12\n\x04\x64\x61ys\x18\x02 \x01(\x05R\x04\x64\x61ys\"E\n\x08UsageDay\x12\x12\n\x04\x64\x61te\x18\x01 \x01(\tR\x04\x64\x61te\x12%\n\x0etotal_consumed\x18\x02 \x01(\x03R\rtotalConsumed\"b\n\x15GetUsageStatsResponse\x12&\n\x04\x64\x61ys\x18\x01 \x03(\x0b\x32\x12.aegis.v2.UsageDayR\x04\x64\x61ys\x12!\n\x0ctotal_period\x18\x02 \x01(\x03R\x0btotalPeriod\"6\n\x11GetBalanceRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\"Q\n\x12GetBalanceResponse\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\x12\x18\n\x07\x62\x61lance\x18\x02 \x01(\x03R\x07\x62\x61lance\"c\n\x10GetLedgerRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\x12\x14\n\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n\x06offset\x18\x03 \x01(\x05R\x06offset\"Z\n\x11GetLedgerResponse\x12/\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x15.aegis.v2.LedgerEntryR\x07\x65ntries\x12\x14\n\x05total\x18\x02 \x01(\x05R\x05total\"\xc4\x01\n\x0bLedgerEntry\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12!\n\x0cworkspace_id\x18\x02 \x01(\tR\x0bworkspaceId\x12\x16\n\x06\x61mount\x18\x03 \x01(\x03R\x06\x61mount\x12\x16\n\x06reason\x18\x04 \x01(\tR\x06reason\x12\x17\n\x07scan_id\x18\x05 \x01(\tR\x06scanId\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\"h\n\x13\x41\x64justTokensRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\x12\x16\n\x06\x61mount\x18\x02 \x01(\x03R\x06\x61mount\x12\x16\n\x06reason\x18\x03 \x01(\tR\x06reason\"S\n\x14\x41\x64justTokensResponse\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\x12\x18\n\x07\x62\x61lance\x18\x02 \x01(\x03R\x07\x62\x61lance\"w\n\x15PreFlightCheckRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\x12;\n\rtarget_config\x18\x02 \x01(\x0b\x32\x16.aegis.v2.TargetConfigR\x0ctargetConfig\"i\n\x0cTargetConfig\x12\x19\n\x08ip_count\x18\x01 \x01(\x05R\x07ipCount\x12\x1b\n\tapi_count\x18\x02 \x01(\x05R\x08\x61piCount\x12!\n\x0cwebapp_count\x18\x03 \x01(\x05R\x0bwebappCount\"\x97\x01\n\x16PreFlightCheckResponse\x12-\n\x12sufficient_balance\x18\x01 \x01(\x08R\x11sufficientBalance\x12%\n\x0e\x65stimated_cost\x18\x02 \x01(\x03R\restimatedCost\x12\'\n\x0f\x63urrent_balance\x18\x03 \x01(\x03R\x0e\x63urrentBalance2\x95\x03\n\x0e\x42illingService\x12G\n\nGetBalance\x12\x1b.aegis.v2.GetBalanceRequest\x1a\x1c.aegis.v2.GetBalanceResponse\x12\x44\n\tGetLedger\x12\x1a.aegis.v2.GetLedgerRequest\x1a\x1b.aegis.v2.GetLedgerResponse\x12M\n\x0c\x41\x64justTokens\x12\x1d.aegis.v2.AdjustTokensRequest\x1a\x1e.aegis.v2.AdjustTokensResponse\x12S\n\x0ePreFlightCheck\x12\x1f.aegis.v2.PreFlightCheckRequest\x1a .aegis.v2.PreFlightCheckResponse\x12P\n\rGetUsageStats\x12\x1e.aegis.v2.GetUsageStatsRequest\x1a\x1f.aegis.v2.GetUsageStatsResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -26,31 +26,31 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'ZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2'
   _globals['_GETUSAGESTATSREQUEST']._serialized_start=69
-  _globals['_GETUSAGESTATSREQUEST']._serialized_end=142
-  _globals['_USAGEDAY']._serialized_start=144
-  _globals['_USAGEDAY']._serialized_end=213
-  _globals['_GETUSAGESTATSRESPONSE']._serialized_start=215
-  _globals['_GETUSAGESTATSRESPONSE']._serialized_end=313
-  _globals['_GETBALANCEREQUEST']._serialized_start=315
-  _globals['_GETBALANCEREQUEST']._serialized_end=365
-  _globals['_GETBALANCERESPONSE']._serialized_start=367
-  _globals['_GETBALANCERESPONSE']._serialized_end=444
-  _globals['_GETLEDGERREQUEST']._serialized_start=446
-  _globals['_GETLEDGERREQUEST']._serialized_end=541
-  _globals['_GETLEDGERRESPONSE']._serialized_start=543
-  _globals['_GETLEDGERRESPONSE']._serialized_end=633
-  _globals['_LEDGERENTRY']._serialized_start=636
-  _globals['_LEDGERENTRY']._serialized_end=828
-  _globals['_ADJUSTTOKENSREQUEST']._serialized_start=830
-  _globals['_ADJUSTTOKENSREQUEST']._serialized_end=930
-  _globals['_ADJUSTTOKENSRESPONSE']._serialized_start=932
-  _globals['_ADJUSTTOKENSRESPONSE']._serialized_end=1011
-  _globals['_PREFLIGHTCHECKREQUEST']._serialized_start=1013
-  _globals['_PREFLIGHTCHECKREQUEST']._serialized_end=1128
-  _globals['_TARGETCONFIG']._serialized_start=1130
-  _globals['_TARGETCONFIG']._serialized_end=1235
-  _globals['_PREFLIGHTCHECKRESPONSE']._serialized_start=1238
-  _globals['_PREFLIGHTCHECKRESPONSE']._serialized_end=1389
-  _globals['_BILLINGSERVICE']._serialized_start=1392
-  _globals['_BILLINGSERVICE']._serialized_end=1797
+  _globals['_GETUSAGESTATSREQUEST']._serialized_end=146
+  _globals['_USAGEDAY']._serialized_start=148
+  _globals['_USAGEDAY']._serialized_end=217
+  _globals['_GETUSAGESTATSRESPONSE']._serialized_start=219
+  _globals['_GETUSAGESTATSRESPONSE']._serialized_end=317
+  _globals['_GETBALANCEREQUEST']._serialized_start=319
+  _globals['_GETBALANCEREQUEST']._serialized_end=373
+  _globals['_GETBALANCERESPONSE']._serialized_start=375
+  _globals['_GETBALANCERESPONSE']._serialized_end=456
+  _globals['_GETLEDGERREQUEST']._serialized_start=458
+  _globals['_GETLEDGERREQUEST']._serialized_end=557
+  _globals['_GETLEDGERRESPONSE']._serialized_start=559
+  _globals['_GETLEDGERRESPONSE']._serialized_end=649
+  _globals['_LEDGERENTRY']._serialized_start=652
+  _globals['_LEDGERENTRY']._serialized_end=848
+  _globals['_ADJUSTTOKENSREQUEST']._serialized_start=850
+  _globals['_ADJUSTTOKENSREQUEST']._serialized_end=954
+  _globals['_ADJUSTTOKENSRESPONSE']._serialized_start=956
+  _globals['_ADJUSTTOKENSRESPONSE']._serialized_end=1039
+  _globals['_PREFLIGHTCHECKREQUEST']._serialized_start=1041
+  _globals['_PREFLIGHTCHECKREQUEST']._serialized_end=1160
+  _globals['_TARGETCONFIG']._serialized_start=1162
+  _globals['_TARGETCONFIG']._serialized_end=1267
+  _globals['_PREFLIGHTCHECKRESPONSE']._serialized_start=1270
+  _globals['_PREFLIGHTCHECKRESPONSE']._serialized_end=1421
+  _globals['_BILLINGSERVICE']._serialized_start=1424
+  _globals['_BILLINGSERVICE']._serialized_end=1829
 # @@protoc_insertion_point(module_scope)

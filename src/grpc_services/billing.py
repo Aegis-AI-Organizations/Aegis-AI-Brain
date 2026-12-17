@@ -2,6 +2,8 @@ import logging
 import asyncio
 import grpc
 
+from sqlalchemy.exc import IntegrityError
+
 import aegis.v2.billing_pb2 as billing_pb2
 import aegis.v2.billing_pb2_grpc as billing_pb2_grpc
 from config.db import get_session_factory
@@ -101,7 +103,9 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
 
         return billing_pb2.GetLedgerResponse(entries=proto_entries, total=total)
 
-    def _adjust_tokens_db_sync(self, company_id: str, amount: int, reason: str):
+    def _adjust_tokens_db_sync(
+        self, company_id: str, amount: int, reason: str, scan_id: str | None = None
+    ):
         with self.session_factory() as db:
             try:
                 # Use FOR UPDATE to prevent race conditions on balance
@@ -125,10 +129,24 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
                     company_id=company.id,
                     amount=amount,
                     reason=normalize_ledger_reason(reason),
+                    scan_id=scan_id,
                 )
                 db.add(ledger_entry)
 
-                db.commit()
+                try:
+                    db.commit()
+                except IntegrityError:
+                    # A retried Temporal activity re-sends the same (scan_id, reason)
+                    # refund/debit; the partial unique index rejects the duplicate
+                    # ledger row. Treat it as an idempotent no-op: discard the
+                    # in-memory balance mutation (never persisted) and report the
+                    # balance as it stands after the earlier, successful attempt.
+                    db.rollback()
+                    fresh_company = (
+                        db.query(Company).filter(Company.id == company_id).first()
+                    )
+                    return fresh_company.token_balance, None
+
                 return company.token_balance, None
             except Exception as e:
                 db.rollback()

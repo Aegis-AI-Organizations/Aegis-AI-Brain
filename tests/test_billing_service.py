@@ -162,3 +162,58 @@ def test_normalize_ledger_reason_limits_database_length():
     reason = "x" * 300
 
     assert len(normalize_ledger_reason(reason)) == 255
+
+
+def test_adjust_tokens_persists_scan_id_on_ledger_entry(billing_service, mock_db):
+    company_id = str(uuid.uuid4())
+    scan_id = str(uuid.uuid4())
+    mock_company = MagicMock()
+    mock_company.id = company_id
+    mock_company.token_balance = 100
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = (
+        mock_company
+    )
+
+    balance, error = billing_service._adjust_tokens_db_sync(
+        company_id, -5, "SCAN_START", scan_id
+    )
+
+    assert error is None
+    assert balance == 95
+    added_entry = mock_db.add.call_args.args[0]
+    assert added_entry.scan_id == scan_id
+
+
+def test_adjust_tokens_duplicate_scan_id_reason_is_idempotent(billing_service, mock_db):
+    from sqlalchemy.exc import IntegrityError
+
+    company_id = str(uuid.uuid4())
+    scan_id = str(uuid.uuid4())
+    mock_company = MagicMock()
+    mock_company.id = company_id
+    mock_company.token_balance = 100
+    mock_fresh_company = MagicMock()
+    mock_fresh_company.token_balance = 105
+
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = (
+        mock_company
+    )
+    mock_db.query.return_value.filter.return_value.first.return_value = (
+        mock_fresh_company
+    )
+    mock_db.commit.side_effect = IntegrityError(
+        "",
+        {},
+        Exception(
+            "duplicate key value violates unique constraint "
+            "ix_token_ledger_scan_id_reason_unique"
+        ),
+    )
+
+    balance, error = billing_service._adjust_tokens_db_sync(
+        company_id, 5, "SCAN_FAILURE_REFUND", scan_id
+    )
+
+    assert error is None
+    assert balance == 105
+    mock_db.rollback.assert_called_once()

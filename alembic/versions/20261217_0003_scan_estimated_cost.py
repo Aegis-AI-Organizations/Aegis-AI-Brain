@@ -17,7 +17,9 @@ depends_on = None
 def upgrade() -> None:
     op.add_column(
         "scans",
-        sa.Column("estimated_cost", sa.Integer(), nullable=False, server_default=sa.text("0")),
+        sa.Column(
+            "estimated_cost", sa.Integer(), nullable=False, server_default=sa.text("0")
+        ),
     )
 
 

@@ -15,9 +15,7 @@ async def test_refund_scan_tokens_calls_adjust_with_positive_amount(mock_adjust)
 
     result = await refund_scan_tokens(scan_id, company_id, 5)
 
-    mock_adjust.assert_called_once_with(
-        company_id, 5, "SCAN_FAILURE_REFUND", scan_id
-    )
+    mock_adjust.assert_called_once_with(company_id, 5, "SCAN_FAILURE_REFUND", scan_id)
     assert "Refunded" in result
 
 

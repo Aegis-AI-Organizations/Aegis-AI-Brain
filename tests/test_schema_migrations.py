@@ -30,9 +30,12 @@ def test_scan_proto_exposes_crewai_fields_on_get_scan_status():
 
 
 def test_scan_estimated_cost_migration_adds_column():
-    migration = Path("alembic/versions/20261217_0003_scan_estimated_cost.py").read_text()
+    migration = Path(
+        "alembic/versions/20261217_0003_scan_estimated_cost.py"
+    ).read_text()
 
-    assert 'sa.Column("estimated_cost", sa.Integer()' in migration
+    assert '"estimated_cost"' in migration
+    assert "sa.Integer()" in migration
 
 
 def test_token_ledger_refund_unique_index_migration():

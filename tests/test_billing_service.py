@@ -170,9 +170,7 @@ def test_adjust_tokens_persists_scan_id_on_ledger_entry(billing_service, mock_db
     mock_company = MagicMock()
     mock_company.id = company_id
     mock_company.token_balance = 100
-    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = (
-        mock_company
-    )
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = mock_company
 
     balance, error = billing_service._adjust_tokens_db_sync(
         company_id, -5, "SCAN_START", scan_id
@@ -195,9 +193,7 @@ def test_adjust_tokens_duplicate_scan_id_reason_is_idempotent(billing_service, m
     mock_fresh_company = MagicMock()
     mock_fresh_company.token_balance = 105
 
-    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = (
-        mock_company
-    )
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = mock_company
     mock_db.query.return_value.filter.return_value.first.return_value = (
         mock_fresh_company
     )
@@ -229,15 +225,11 @@ def test_adjust_tokens_unrelated_integrity_error_is_not_swallowed(
     mock_company = MagicMock()
     mock_company.id = company_id
     mock_company.token_balance = 100
-    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = (
-        mock_company
-    )
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = mock_company
     mock_db.commit.side_effect = IntegrityError(
         "",
         {},
-        Exception(
-            'null value in column "company_id" violates not-null constraint'
-        ),
+        Exception('null value in column "company_id" violates not-null constraint'),
     )
 
     balance, error = billing_service._adjust_tokens_db_sync(

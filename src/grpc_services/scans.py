@@ -50,7 +50,9 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         self.session_factory = get_session_factory()
         self.billing_service = BillingService()
 
-    def _start_scan_db(self, scan_id, workflow_id, target_image, company_id, estimated_cost):
+    def _start_scan_db(
+        self, scan_id, workflow_id, target_image, company_id, estimated_cost
+    ):
         conn = get_db_connection()
         try:
             cur = conn.cursor()
@@ -69,8 +71,12 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         target_ids = _parse_topology_target_ids(target_image)
         if target_ids is None:
             return 1
-        topology = await asyncio.to_thread(build_sandbox_topology, company_id, target_ids)
-        containers = topology.get("containers", []) if isinstance(topology, dict) else []
+        topology = await asyncio.to_thread(
+            build_sandbox_topology, company_id, target_ids
+        )
+        containers = (
+            topology.get("containers", []) if isinstance(topology, dict) else []
+        )
         return max(len(containers), 1)
 
     def _update_scan_status_db(self, scan_id, status):

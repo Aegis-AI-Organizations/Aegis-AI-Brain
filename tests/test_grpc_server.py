@@ -269,6 +269,56 @@ async def test_scan_service_start_failure_compensation(mock_get_db):
     assert mock_cursor.execute.call_count >= 2
 
 
+def test_parse_topology_target_ids_returns_none_for_plain_image():
+    from grpc_services.scans import _parse_topology_target_ids
+
+    assert _parse_topology_target_ids("nginx:latest") is None
+
+
+def test_parse_topology_target_ids_returns_empty_list_for_all():
+    from grpc_services.scans import _parse_topology_target_ids
+
+    assert _parse_topology_target_ids("topology:all") == []
+
+
+def test_parse_topology_target_ids_returns_ids():
+    from grpc_services.scans import _parse_topology_target_ids
+
+    assert _parse_topology_target_ids("topology:a, b") == ["a", "b"]
+
+
+@pytest.mark.asyncio
+async def test_resolve_workload_count_simple_image_is_one():
+    servicer = ScanService(AsyncMock())
+
+    count = await servicer._resolve_workload_count("nginx:latest", "company-1")
+
+    assert count == 1
+
+
+@pytest.mark.asyncio
+@patch("grpc_services.scans.build_sandbox_topology")
+async def test_resolve_workload_count_topology_counts_containers(mock_build_topology):
+    mock_build_topology.return_value = {"containers": [{}, {}, {}]}
+    servicer = ScanService(AsyncMock())
+
+    count = await servicer._resolve_workload_count("topology:all", "company-1")
+
+    assert count == 3
+    mock_build_topology.assert_called_once_with("company-1", [])
+
+
+@pytest.mark.asyncio
+@patch("grpc_services.scans.build_sandbox_topology")
+async def test_resolve_workload_count_topology_empty_floors_to_one(mock_build_topology):
+    mock_build_topology.return_value = {"containers": []}
+    servicer = ScanService(AsyncMock())
+
+    count = await servicer._resolve_workload_count("topology:all", "company-1")
+
+    assert count == 1
+
+
 @pytest.mark.asyncio
 @patch("grpc_services.scans.get_db_connection")
 async def test_scan_service_status_not_found(mock_get_db):

@@ -217,3 +217,32 @@ def test_adjust_tokens_duplicate_scan_id_reason_is_idempotent(billing_service, m
     assert error is None
     assert balance == 105
     mock_db.rollback.assert_called_once()
+
+
+def test_adjust_tokens_unrelated_integrity_error_is_not_swallowed(
+    billing_service, mock_db
+):
+    from sqlalchemy.exc import IntegrityError
+
+    company_id = str(uuid.uuid4())
+    scan_id = str(uuid.uuid4())
+    mock_company = MagicMock()
+    mock_company.id = company_id
+    mock_company.token_balance = 100
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = (
+        mock_company
+    )
+    mock_db.commit.side_effect = IntegrityError(
+        "",
+        {},
+        Exception(
+            'null value in column "company_id" violates not-null constraint'
+        ),
+    )
+
+    balance, error = billing_service._adjust_tokens_db_sync(
+        company_id, 5, "SCAN_FAILURE_REFUND", scan_id
+    )
+
+    assert balance is None
+    assert error is not None

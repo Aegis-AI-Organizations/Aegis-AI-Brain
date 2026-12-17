@@ -163,13 +163,17 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         except Exception as e:
             logger.error(f"Failed to start workflow: {e}")
             await asyncio.to_thread(self._update_scan_status_db, scan_id, "FAILED")
-            await asyncio.to_thread(
+            _, refund_error = await asyncio.to_thread(
                 self.billing_service._adjust_tokens_db_sync,
                 company_id,
                 estimated_cost,
-                "SCAN_START_WORKFLOW_FAILURE_REFUND",
+                "SCAN_FAILURE_REFUND",
                 scan_id,
             )
+            if refund_error:
+                logger.error(
+                    f"Failed to refund {estimated_cost} tokens for scan {scan_id}: {refund_error}"
+                )
             await context.abort(grpc.StatusCode.INTERNAL, "Failed to start workflow")
 
         logger.info(

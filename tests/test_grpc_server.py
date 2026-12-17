@@ -301,6 +301,11 @@ async def test_scan_service_start_failure_compensation(mock_get_db, mock_adjust)
     assert debit_call.args[1] == -5
     assert refund_call.args[1] == 5
     assert refund_call.args[3] == debit_call.args[3]
+    # Must match the reason used by the workflow-side refund activity
+    # (activities/billing_activities.py) so the (scan_id, reason) unique
+    # index also dedupes a refund issued on this path against one issued
+    # on that path for the same scan.
+    assert refund_call.args[2] == "SCAN_FAILURE_REFUND"
 
 
 def test_parse_topology_target_ids_returns_none_for_plain_image():

@@ -135,7 +135,11 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
 
                 try:
                     db.commit()
-                except IntegrityError:
+                except IntegrityError as integrity_error:
+                    if "ix_token_ledger_scan_id_reason_unique" not in str(
+                        integrity_error
+                    ):
+                        raise
                     # A retried Temporal activity re-sends the same (scan_id, reason)
                     # refund/debit; the partial unique index rejects the duplicate
                     # ledger row. Treat it as an idempotent no-op: discard the

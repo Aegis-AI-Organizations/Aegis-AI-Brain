@@ -51,6 +51,7 @@ COL scans.completed_at timestamp with time zone null=YES def=-
 COL scans.crew_report_json text null=YES def=-
 COL scans.crew_report_markdown text null=YES def=-
 COL scans.debug_bundle text null=YES def=-
+COL scans.estimated_cost integer null=NO def=0
 COL scans.id uuid null=NO def=gen_random_uuid()
 COL scans.report_pdf bytea null=YES def=-
 COL scans.started_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
@@ -157,6 +158,7 @@ IDX idx_token_ledger_company_id public.token_ledger USING btree (company_id)
 IDX idx_token_ledger_created_at public.token_ledger USING btree (created_at)
 IDX idx_users_company_id public.users USING btree (company_id)
 IDX idx_vulnerabilities_scan_id public.vulnerabilities USING btree (scan_id)
+IDX ix_token_ledger_scan_id_reason_unique public.token_ledger USING btree (scan_id, reason) WHERE (scan_id IS NOT NULL)
 IDX ix_workspace_invitations_company_id public.workspace_invitations USING btree (company_id)
 IDX ix_workspace_memberships_company_id public.workspace_memberships USING btree (company_id)
 IDX licenses_name_key public.licenses USING btree (name)

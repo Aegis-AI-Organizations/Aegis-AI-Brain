@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from typing import List, Optional, Any
 
-from sqlalchemy import ForeignKey, String, DateTime, text, LargeBinary, Text, JSON
+from sqlalchemy import ForeignKey, String, DateTime, text, LargeBinary, Text, JSON, Integer
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -25,6 +25,9 @@ class Scan(Base):
     target_image: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(
         String(50), server_default=text("'PENDING'"), default="PENDING"
+    )
+    estimated_cost: Mapped[int] = mapped_column(
+        Integer, server_default=text("0"), default=0, nullable=False
     )
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

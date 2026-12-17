@@ -19,10 +19,24 @@ TARGETED_PENTEST_CALLS = []
 REPORT_REQUESTS = []
 CREWAI_REPORT_UPDATES = []
 HEARTBEAT_TIMEOUTS = {}
+REFUND_CALLS = []
 
 
 @activity.defn(name="update_scan_status")
 async def mock_update_scan_status(scan_id: str, new_status: str) -> str:
+    return f"Successfully updated scan {scan_id} to status {new_status}"
+
+
+@activity.defn(name="refund_scan_tokens")
+async def mock_refund_scan_tokens(scan_id: str, company_id: str, amount: int) -> str:
+    REFUND_CALLS.append((scan_id, company_id, amount))
+    return f"Refunded {amount} tokens to company {company_id} for scan {scan_id}"
+
+
+@activity.defn(name="update_scan_status")
+async def mock_update_scan_status_fails_on_failed(scan_id: str, new_status: str) -> str:
+    if new_status == "FAILED":
+        raise RuntimeError("simulated DB outage while persisting FAILED status")
     return f"Successfully updated scan {scan_id} to status {new_status}"
 
 
@@ -640,6 +654,164 @@ async def test_graph_driven_workflow_fails_scan_when_crew_required_and_no_worker
                             task_queue="TEST_QUEUE_GRAPH_STRICT_NO_CREW",
                         )
 
+    cause = exc_info.value.cause
+    assert isinstance(cause, ApplicationError)
+    assert cause.type == "CrewAIRequiredError"
+
+
+@pytest.mark.asyncio
+async def test_graph_driven_workflow_refunds_tokens_on_failure(
+    crewai_required,
+    short_crew_schedule_to_start,
+):
+    REFUND_CALLS.clear()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue="TEST_QUEUE_GRAPH_REFUND_ON_FAILURE",
+            workflows=[GraphDrivenPentestWorkflow],
+            activities=[
+                mock_update_scan_status,
+                mock_update_scan_crew_report,
+                mock_save_vulnerabilities,
+                mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
+                mock_seed_target_databases,
+                mock_download_minio_artifact,
+                mock_identify_attack_targets,
+                mock_build_sandbox_topology,
+                mock_refund_scan_tokens,
+            ],
+        ):
+            async with Worker(
+                env.client,
+                task_queue="DEPLOYER_TASK_QUEUE",
+                activities=[
+                    mock_create_sandbox,
+                    mock_destroy_sandbox,
+                    mock_seed_target_databases,
+                ],
+            ):
+                async with Worker(
+                    env.client,
+                    task_queue="PENTEST_TASK_QUEUE",
+                    activities=[mock_run_targeted_pentest],
+                ):
+                    scan_id = str(uuid.uuid4())
+                    company_id = "company-refund"
+                    with pytest.raises(WorkflowFailureError):
+                        await env.client.execute_workflow(
+                            GraphDrivenPentestWorkflow.run,
+                            args=[scan_id, "nginx:latest", company_id, "", 15],
+                            id=f"test-graph-pentest-refund-on-failure-{scan_id}",
+                            task_queue="TEST_QUEUE_GRAPH_REFUND_ON_FAILURE",
+                        )
+
+    assert REFUND_CALLS == [(scan_id, company_id, 15)]
+
+
+@pytest.mark.asyncio
+async def test_graph_driven_workflow_skips_refund_when_no_estimated_cost(
+    crewai_required,
+    short_crew_schedule_to_start,
+):
+    REFUND_CALLS.clear()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue="TEST_QUEUE_GRAPH_NO_REFUND",
+            workflows=[GraphDrivenPentestWorkflow],
+            activities=[
+                mock_update_scan_status,
+                mock_update_scan_crew_report,
+                mock_save_vulnerabilities,
+                mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
+                mock_seed_target_databases,
+                mock_download_minio_artifact,
+                mock_identify_attack_targets,
+                mock_build_sandbox_topology,
+                mock_refund_scan_tokens,
+            ],
+        ):
+            async with Worker(
+                env.client,
+                task_queue="DEPLOYER_TASK_QUEUE",
+                activities=[
+                    mock_create_sandbox,
+                    mock_destroy_sandbox,
+                    mock_seed_target_databases,
+                ],
+            ):
+                async with Worker(
+                    env.client,
+                    task_queue="PENTEST_TASK_QUEUE",
+                    activities=[mock_run_targeted_pentest],
+                ):
+                    scan_id = str(uuid.uuid4())
+                    with pytest.raises(WorkflowFailureError):
+                        await env.client.execute_workflow(
+                            GraphDrivenPentestWorkflow.run,
+                            args=[scan_id, "nginx:latest", "company-1"],
+                            id=f"test-graph-pentest-no-refund-{scan_id}",
+                            task_queue="TEST_QUEUE_GRAPH_NO_REFUND",
+                        )
+
+    assert REFUND_CALLS == []
+
+
+@pytest.mark.asyncio
+async def test_graph_driven_workflow_still_refunds_when_status_update_fails(
+    crewai_required,
+    short_crew_schedule_to_start,
+):
+    """A DB hiccup while persisting the FAILED status must not swallow the
+    refund, and the workflow's reported failure cause must still be the
+    original error, not the status-update error."""
+    REFUND_CALLS.clear()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue="TEST_QUEUE_GRAPH_REFUND_DESPITE_STATUS_FAILURE",
+            workflows=[GraphDrivenPentestWorkflow],
+            activities=[
+                mock_update_scan_status_fails_on_failed,
+                mock_update_scan_crew_report,
+                mock_save_vulnerabilities,
+                mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
+                mock_seed_target_databases,
+                mock_download_minio_artifact,
+                mock_identify_attack_targets,
+                mock_build_sandbox_topology,
+                mock_refund_scan_tokens,
+            ],
+        ):
+            async with Worker(
+                env.client,
+                task_queue="DEPLOYER_TASK_QUEUE",
+                activities=[
+                    mock_create_sandbox,
+                    mock_destroy_sandbox,
+                    mock_seed_target_databases,
+                ],
+            ):
+                async with Worker(
+                    env.client,
+                    task_queue="PENTEST_TASK_QUEUE",
+                    activities=[mock_run_targeted_pentest],
+                ):
+                    scan_id = str(uuid.uuid4())
+                    company_id = "company-refund-despite-status-failure"
+                    with pytest.raises(WorkflowFailureError) as exc_info:
+                        await env.client.execute_workflow(
+                            GraphDrivenPentestWorkflow.run,
+                            args=[scan_id, "nginx:latest", company_id, "", 15],
+                            id=f"test-graph-pentest-refund-despite-status-failure-{scan_id}",
+                            task_queue="TEST_QUEUE_GRAPH_REFUND_DESPITE_STATUS_FAILURE",
+                        )
+
+    assert REFUND_CALLS == [(scan_id, company_id, 15)]
     cause = exc_info.value.cause
     assert isinstance(cause, ApplicationError)
     assert cause.type == "CrewAIRequiredError"

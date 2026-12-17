@@ -15,6 +15,7 @@ from activities.attack_targets import identify_attack_targets
 from activities.sandbox_topology import build_sandbox_topology
 from activities.minio_artifacts import download_minio_artifact
 from activities.findings_schema import validate_findings_schema
+from activities.billing_activities import refund_scan_tokens
 from config.config import BRAIN_TASK_QUEUE
 from services.temporal_client_holder import set_temporal_client
 
@@ -40,6 +41,7 @@ async def start_worker(client):
             build_sandbox_topology,
             download_minio_artifact,
             validate_findings_schema,
+            refund_scan_tokens,
         ],
         activity_executor=ThreadPoolExecutor(max_workers=10),
     )

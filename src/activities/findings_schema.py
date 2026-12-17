@@ -11,7 +11,9 @@ from pathlib import Path
 from temporalio import activity
 
 # src/activities/ -> src/ -> src/services/finding.schema.json
-_FINDING_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "services" / "finding.schema.json"
+_FINDING_SCHEMA_PATH = (
+    Path(__file__).resolve().parent.parent / "services" / "finding.schema.json"
+)
 _finding_validator = None
 
 

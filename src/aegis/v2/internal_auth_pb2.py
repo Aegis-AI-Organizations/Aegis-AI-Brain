@@ -9,6 +9,14 @@ from google.protobuf import descriptor_pool as _descriptor_pool
 from google.protobuf import runtime_version as _runtime_version
 from google.protobuf import symbol_database as _symbol_database
 from google.protobuf.internal import builder as _builder
+_runtime_version.ValidateProtobufRuntimeVersion(
+    _runtime_version.Domain.PUBLIC,
+    5,
+    29,
+    3,
+    '',
+    'aegis/v2/internal_auth.proto'
+)
 # @@protoc_insertion_point(imports)
 
 _sym_db = _symbol_database.Default()
@@ -16,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1c\x61\x65gis/v2/internal_auth.proto\x12\x08\x61\x65gis.v2\"*\n\x12VerifyTokenRequest\x12\x14\n\x05token\x18\x01 \x01(\tR\x05token\"H\n\x13VerifyTokenResponse\x12\x14\n\x05valid\x18\x01 \x01(\x08R\x05valid\x12\x1b\n\ttenant_id\x18\x02 \x01(\tR\x08tenantId2a\n\x13InternalAuthService\x12J\n\x0bVerifyToken\x12\x1c.aegis.v2.VerifyTokenRequest\x1a\x1d.aegis.v2.VerifyTokenResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1c\x61\x65gis/v2/internal_auth.proto\x12\x08\x61\x65gis.v2\"*\n\x12VerifyTokenRequest\x12\x14\n\x05token\x18\x01 \x01(\tR\x05token\"H\n\x13VerifyTokenResponse\x12\x14\n\x05valid\x18\x01 \x01(\x08R\x05valid\x12\x1b\n\ttenant_id\x18\x02 \x01(\tR\x08tenantId\"3\n\x1fRedeemRegistryCredentialRequest\x12\x10\n\x03ref\x18\x01 \x01(\tR\x03ref\"\x84\x01\n RedeemRegistryCredentialResponse\x12\x14\n\x05\x66ound\x18\x01 \x01(\x08R\x05\x66ound\x12\x12\n\x04host\x18\x02 \x01(\tR\x04host\x12\x1a\n\x08username\x18\x03 \x01(\tR\x08username\x12\x1a\n\x08password\x18\x04 \x01(\tR\x08password2\xd4\x01\n\x13InternalAuthService\x12J\n\x0bVerifyToken\x12\x1c.aegis.v2.VerifyTokenRequest\x1a\x1d.aegis.v2.VerifyTokenResponse\x12q\n\x18RedeemRegistryCredential\x12).aegis.v2.RedeemRegistryCredentialRequest\x1a*.aegis.v2.RedeemRegistryCredentialResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -28,6 +36,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_VERIFYTOKENREQUEST']._serialized_end=84
   _globals['_VERIFYTOKENRESPONSE']._serialized_start=86
   _globals['_VERIFYTOKENRESPONSE']._serialized_end=158
-  _globals['_INTERNALAUTHSERVICE']._serialized_start=160
-  _globals['_INTERNALAUTHSERVICE']._serialized_end=257
+  _globals['_REDEEMREGISTRYCREDENTIALREQUEST']._serialized_start=160
+  _globals['_REDEEMREGISTRYCREDENTIALREQUEST']._serialized_end=211
+  _globals['_REDEEMREGISTRYCREDENTIALRESPONSE']._serialized_start=214
+  _globals['_REDEEMREGISTRYCREDENTIALRESPONSE']._serialized_end=346
+  _globals['_INTERNALAUTHSERVICE']._serialized_start=349
+  _globals['_INTERNALAUTHSERVICE']._serialized_end=561
 # @@protoc_insertion_point(module_scope)

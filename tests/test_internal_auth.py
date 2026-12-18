@@ -1,4 +1,7 @@
+import pytest
 from unittest.mock import MagicMock, patch
+
+import aegis.v2.internal_auth_pb2 as internal_auth_pb2
 
 from grpc_services.internal_auth import InternalAuthService
 from utils.token_utils import hash_token
@@ -60,3 +63,35 @@ def test_verify_token_invalid_format_skips_database():
 
     assert result is None
     mock_get_db.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_redeem_registry_credential_found():
+    service = InternalAuthService()
+    with patch(
+        "grpc_services.internal_auth.redeem_registry_credential",
+        return_value={
+            "host": "registry.example.com",
+            "username": "bot",
+            "password": "hunter2",
+        },
+    ):
+        response = await service.RedeemRegistryCredential(
+            internal_auth_pb2.RedeemRegistryCredentialRequest(ref="scan-123"), None
+        )
+    assert response.found is True
+    assert response.host == "registry.example.com"
+    assert response.username == "bot"
+    assert response.password == "hunter2"
+
+
+@pytest.mark.asyncio
+async def test_redeem_registry_credential_not_found():
+    service = InternalAuthService()
+    with patch(
+        "grpc_services.internal_auth.redeem_registry_credential", return_value=None
+    ):
+        response = await service.RedeemRegistryCredential(
+            internal_auth_pb2.RedeemRegistryCredentialRequest(ref="scan-123"), None
+        )
+    assert response.found is False

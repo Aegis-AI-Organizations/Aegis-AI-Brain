@@ -27,8 +27,15 @@ service ScanService {
   rpc UpdateScanStatus(UpdateScanStatusRequest) returns (UpdateScanStatusResponse);
 }
 
+message RegistryAuth {
+  string host = 1;
+  string username = 2;
+  string password = 3;
+}
+
 message StartScanRequest {
   string target_image = 1;
+  RegistryAuth registry = 2;
 }
 
 message StartScanResponse {

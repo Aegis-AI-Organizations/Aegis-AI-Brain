@@ -20,6 +20,11 @@ class InternalAuthServiceStub(object):
                 request_serializer=aegis_dot_v2_dot_internal__auth__pb2.VerifyTokenRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_internal__auth__pb2.VerifyTokenResponse.FromString,
                 _registered_method=True)
+        self.RedeemRegistryCredential = channel.unary_unary(
+                '/aegis.v2.InternalAuthService/RedeemRegistryCredential',
+                request_serializer=aegis_dot_v2_dot_internal__auth__pb2.RedeemRegistryCredentialRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_internal__auth__pb2.RedeemRegistryCredentialResponse.FromString,
+                _registered_method=True)
 
 
 class InternalAuthServiceServicer(object):
@@ -33,6 +38,12 @@ class InternalAuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RedeemRegistryCredential(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_InternalAuthServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -40,6 +51,11 @@ def add_InternalAuthServiceServicer_to_server(servicer, server):
                     servicer.VerifyToken,
                     request_deserializer=aegis_dot_v2_dot_internal__auth__pb2.VerifyTokenRequest.FromString,
                     response_serializer=aegis_dot_v2_dot_internal__auth__pb2.VerifyTokenResponse.SerializeToString,
+            ),
+            'RedeemRegistryCredential': grpc.unary_unary_rpc_method_handler(
+                    servicer.RedeemRegistryCredential,
+                    request_deserializer=aegis_dot_v2_dot_internal__auth__pb2.RedeemRegistryCredentialRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_internal__auth__pb2.RedeemRegistryCredentialResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -70,6 +86,33 @@ class InternalAuthService(object):
             '/aegis.v2.InternalAuthService/VerifyToken',
             aegis_dot_v2_dot_internal__auth__pb2.VerifyTokenRequest.SerializeToString,
             aegis_dot_v2_dot_internal__auth__pb2.VerifyTokenResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RedeemRegistryCredential(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.InternalAuthService/RedeemRegistryCredential',
+            aegis_dot_v2_dot_internal__auth__pb2.RedeemRegistryCredentialRequest.SerializeToString,
+            aegis_dot_v2_dot_internal__auth__pb2.RedeemRegistryCredentialResponse.FromString,
             options,
             channel_credentials,
             insecure,

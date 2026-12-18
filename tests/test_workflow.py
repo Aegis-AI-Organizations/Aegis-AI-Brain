@@ -1487,3 +1487,143 @@ async def test_long_running_activities_declare_a_heartbeat_timeout():
         timeout = HEARTBEAT_TIMEOUTS[name]
         assert timeout is not None, name
         assert timedelta(seconds=30) <= timeout <= timedelta(minutes=5), name
+
+
+DISCOVER_PORT_CALLS = []
+
+
+@activity.defn(name="CreateSandbox")
+async def mock_create_sandbox_bare_ip(request: dict) -> dict:
+    return {
+        "namespace": f"aegis-war-room-{request['scan_id']}",
+        "endpoint": "10.1.2.3",
+        "endpoint_workload": "target",
+    }
+
+
+@activity.defn(name="discover_open_ports")
+async def mock_discover_open_ports_none(host: str) -> dict:
+    DISCOVER_PORT_CALLS.append(host)
+    return {"port": None, "raw": "all ports closed"}
+
+
+@activity.defn(name="discover_open_ports")
+async def mock_discover_open_ports_8080(host: str) -> dict:
+    DISCOVER_PORT_CALLS.append(host)
+    return {"port": 8080, "raw": "8080/tcp open"}
+
+
+async def _run_graph_workflow(queue, create_sandbox, discover=None, args_extra=()):
+    crew_activities = [mock_run_crew_pentest] + ([discover] if discover else [])
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[GraphDrivenPentestWorkflow],
+            activities=[
+                mock_update_scan_status,
+                mock_update_scan_crew_report,
+                mock_save_vulnerabilities,
+                mock_generate_and_store_pdf_report,
+                mock_validate_findings_schema,
+                mock_seed_target_databases,
+                mock_download_minio_artifact,
+                mock_identify_attack_targets,
+                mock_build_sandbox_topology,
+                mock_refund_scan_tokens,
+            ],
+        ):
+            async with Worker(
+                env.client,
+                task_queue="DEPLOYER_TASK_QUEUE",
+                activities=[
+                    create_sandbox,
+                    mock_destroy_sandbox,
+                    mock_seed_target_databases,
+                ],
+            ):
+                async with Worker(
+                    env.client,
+                    task_queue="PENTEST_TASK_QUEUE",
+                    activities=[mock_capture_run_targeted_pentest],
+                ):
+                    async with Worker(
+                        env.client,
+                        task_queue="CREWAI_TASK_QUEUE",
+                        activities=crew_activities,
+                    ):
+                        scan_id = str(uuid.uuid4())
+                        company_id = "company-custom"
+                        try:
+                            await env.client.execute_workflow(
+                                GraphDrivenPentestWorkflow.run,
+                                args=[scan_id, "nginx:latest", company_id, "", 15],
+                                id=f"{queue}-{scan_id}",
+                                task_queue=queue,
+                            )
+                            return scan_id, company_id, None
+                        except WorkflowFailureError as exc:
+                            return scan_id, company_id, exc
+
+
+@pytest.mark.asyncio
+async def test_custom_image_scan_fails_when_no_port_is_open():
+    REFUND_CALLS.clear()
+    DISCOVER_PORT_CALLS.clear()
+    TARGETED_PENTEST_CALLS.clear()
+    scan_id, company_id, exc = await _run_graph_workflow(
+        "TEST_CUSTOM_IMAGE_NO_PORT",
+        mock_create_sandbox_bare_ip,
+        mock_discover_open_ports_none,
+    )
+
+    assert exc is not None
+    assert isinstance(exc.cause, ApplicationError)
+    assert exc.cause.type == "NoOpenPortError"
+    assert DISCOVER_PORT_CALLS == ["10.1.2.3"]
+    assert TARGETED_PENTEST_CALLS == []
+    assert REFUND_CALLS == [(scan_id, company_id, 15)]
+
+
+@pytest.mark.asyncio
+async def test_custom_image_scan_uses_discovered_port():
+    REFUND_CALLS.clear()
+    DISCOVER_PORT_CALLS.clear()
+    TARGETED_PENTEST_CALLS.clear()
+    _, _, exc = await _run_graph_workflow(
+        "TEST_CUSTOM_IMAGE_PORT_8080",
+        mock_create_sandbox_bare_ip,
+        mock_discover_open_ports_8080,
+    )
+
+    assert exc is None
+    assert DISCOVER_PORT_CALLS == ["10.1.2.3"]
+    assert [(c["target_host"], c["port"]) for c in TARGETED_PENTEST_CALLS] == [
+        ("10.1.2.3", 8080)
+    ]
+    assert REFUND_CALLS == []
+
+
+@pytest.mark.asyncio
+async def test_scheme_endpoint_scan_never_discovers_ports():
+    DISCOVER_PORT_CALLS.clear()
+    TARGETED_PENTEST_CALLS.clear()
+    scan_id, _, exc = await _run_graph_workflow(
+        "TEST_SCHEME_ENDPOINT_NO_DISCOVERY",
+        mock_create_sandbox,
+        mock_discover_open_ports_8080,
+    )
+
+    assert exc is None
+    assert DISCOVER_PORT_CALLS == []
+    assert [(c["target_host"], c["port"]) for c in TARGETED_PENTEST_CALLS] == [
+        (f"svc-{scan_id}.aegis-war-room-{scan_id}.svc.cluster.local", 80)
+    ]
+
+
+def test_is_bare_endpoint():
+    f = GraphDrivenPentestWorkflow._is_bare_endpoint
+    assert f("10.1.2.3")
+    assert f(" 10.1.2.3 ")
+    assert not f("http://svc.ns.svc.cluster.local:8080")
+    assert not f("")

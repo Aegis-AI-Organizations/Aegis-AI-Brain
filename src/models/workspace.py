@@ -33,7 +33,7 @@ class Workspace(Base):
             "users.id",
             ondelete="SET NULL",
             use_alter=True,
-            name="fk_workspaces_owner_id_users",
+            name="fk_workspaces_owner",
         ),
         nullable=True,
     )

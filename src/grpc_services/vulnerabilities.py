@@ -41,7 +41,7 @@ def _extract_loot_fields(loot):
 
 
 class VulnerabilityService(vulnerability_pb2_grpc.VulnerabilityServiceServicer):
-    def _get_vulns_db(self, scan_id, company_id):
+    def _get_vulns_db(self, scan_id, workspace_id):
         conn = None
         try:
             conn = get_db_connection()
@@ -59,10 +59,10 @@ class VulnerabilityService(vulnerability_pb2_grpc.VulnerabilityServiceServicer):
                              e.captured_at DESC
                     LIMIT 1
                 ) latest ON TRUE
-                WHERE v.scan_id = %s AND s.company_id = %s
+                WHERE v.scan_id = %s AND s.workspace_id = %s
                 ORDER BY v.discovered_at DESC
                 """,
-                (scan_id, company_id),
+                (scan_id, workspace_id),
             )
             rows = cur.fetchall()
             cur.close()
@@ -73,13 +73,13 @@ class VulnerabilityService(vulnerability_pb2_grpc.VulnerabilityServiceServicer):
 
     @with_identity
     async def GetVulnerabilities(self, request, context, identity):
-        company_id = identity.get("company_id")
-        if not company_id:
+        workspace_id = identity.get("workspace_id")
+        if not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
 
-        rows = await asyncio.to_thread(self._get_vulns_db, request.scan_id, company_id)
+        rows = await asyncio.to_thread(self._get_vulns_db, request.scan_id, workspace_id)
         vulns = []
         for row in rows:
             (
@@ -112,7 +112,7 @@ class VulnerabilityService(vulnerability_pb2_grpc.VulnerabilityServiceServicer):
             vulns.append(v)
         return vulnerability_pb2.GetVulnerabilitiesResponse(vulnerabilities=vulns)
 
-    def _get_evidences_db(self, vuln_id, company_id):
+    def _get_evidences_db(self, vuln_id, workspace_id):
         conn = None
         try:
             conn = get_db_connection()
@@ -123,10 +123,10 @@ class VulnerabilityService(vulnerability_pb2_grpc.VulnerabilityServiceServicer):
                 FROM evidences e
                 JOIN vulnerabilities v ON e.vulnerability_id = v.id
                 JOIN scans s ON v.scan_id = s.id
-                WHERE e.vulnerability_id = %s AND s.company_id = %s
+                WHERE e.vulnerability_id = %s AND s.workspace_id = %s
                 ORDER BY e.captured_at DESC
                 """,
-                (vuln_id, company_id),
+                (vuln_id, workspace_id),
             )
             rows = cur.fetchall()
             cur.close()
@@ -137,14 +137,14 @@ class VulnerabilityService(vulnerability_pb2_grpc.VulnerabilityServiceServicer):
 
     @with_identity
     async def GetEvidences(self, request, context, identity):
-        company_id = identity.get("company_id")
-        if not company_id:
+        workspace_id = identity.get("workspace_id")
+        if not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
 
         rows = await asyncio.to_thread(
-            self._get_evidences_db, request.vulnerability_id, company_id
+            self._get_evidences_db, request.vulnerability_id, workspace_id
         )
         evs = []
         for row in rows:

@@ -51,14 +51,14 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         self.billing_service = BillingService()
 
     def _start_scan_db(
-        self, scan_id, workflow_id, target_image, company_id, estimated_cost
+        self, scan_id, workflow_id, target_image, workspace_id, estimated_cost
     ):
         conn = get_db_connection()
         try:
             cur = conn.cursor()
             cur.execute(
-                "INSERT INTO scans (id, company_id, temporal_workflow_id, target_image, estimated_cost, status) VALUES (%s, %s, %s, %s, %s, 'PENDING') RETURNING started_at",
-                (scan_id, company_id, workflow_id, target_image, estimated_cost),
+                "INSERT INTO scans (id, workspace_id, temporal_workflow_id, target_image, estimated_cost, status) VALUES (%s, %s, %s, %s, %s, 'PENDING') RETURNING started_at",
+                (scan_id, workspace_id, workflow_id, target_image, estimated_cost),
             )
             started_at = cur.fetchone()[0]
             conn.commit()
@@ -67,12 +67,12 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         finally:
             conn.close()
 
-    async def _resolve_workload_count(self, target_image: str, company_id: str) -> int:
+    async def _resolve_workload_count(self, target_image: str, workspace_id: str) -> int:
         target_ids = _parse_topology_target_ids(target_image)
         if target_ids is None:
             return 1
         topology = await asyncio.to_thread(
-            build_sandbox_topology, company_id, target_ids
+            build_sandbox_topology, workspace_id, target_ids
         )
         containers = (
             topology.get("containers", []) if isinstance(topology, dict) else []
@@ -94,8 +94,8 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
 
     @with_identity
     async def StartScan(self, request, context, identity):
-        company_id = identity.get("company_id")
-        if not company_id:
+        workspace_id = identity.get("workspace_id")
+        if not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
@@ -107,7 +107,7 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
 
         try:
             workload_count = await self._resolve_workload_count(
-                request.target_image, company_id
+                request.target_image, workspace_id
             )
         except Exception:
             logger.exception("Failed to resolve workload count for scan cost")
@@ -119,13 +119,13 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
             scan_id,
             workflow_id,
             persisted_target_image,
-            company_id,
+            workspace_id,
             estimated_cost,
         )
 
         balance, error = await asyncio.to_thread(
             self.billing_service._adjust_tokens_db_sync,
-            company_id,
+            workspace_id,
             -estimated_cost,
             "SCAN_START",
             scan_id,
@@ -144,7 +144,7 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
             with self.session_factory() as db:
                 audit = AuditLog(
                     user_id=identity["user_id"],
-                    company_id=company_id,
+                    workspace_id=workspace_id,
                     action="START_SCAN",
                     target_type="SCAN",
                     target_id=scan_id,
@@ -162,7 +162,7 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         try:
             await self.temporal_client.start_workflow(
                 "GraphDrivenPentestWorkflow",
-                args=[scan_id, request.target_image, company_id, "", estimated_cost],
+                args=[scan_id, request.target_image, workspace_id, "", estimated_cost],
                 id=workflow_id,
                 task_queue=BRAIN_TASK_QUEUE,
             )
@@ -171,7 +171,7 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
             await asyncio.to_thread(self._update_scan_status_db, scan_id, "FAILED")
             _, refund_error = await asyncio.to_thread(
                 self.billing_service._adjust_tokens_db_sync,
-                company_id,
+                workspace_id,
                 estimated_cost,
                 "SCAN_FAILURE_REFUND",
                 scan_id,
@@ -183,20 +183,20 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
             await context.abort(grpc.StatusCode.INTERNAL, "Failed to start workflow")
 
         logger.info(
-            f"Started scan {scan_id} for image: {request.target_image} (Company: {company_id})"
+            f"Started scan {scan_id} for image: {request.target_image} (Company: {workspace_id})"
         )
         return scan_pb2.StartScanResponse(
             scan_id=scan_id, status="PENDING", started_at=to_pb_timestamp(started_at)
         )
 
-    def _get_scan_status_db(self, scan_id, company_id=None):
+    def _get_scan_status_db(self, scan_id, workspace_id=None):
         conn = get_db_connection()
         try:
             cur = conn.cursor()
-            if company_id:
+            if workspace_id:
                 cur.execute(
-                    "SELECT status, started_at, completed_at, target_image, temporal_workflow_id, debug_bundle, crew_report_json, crew_report_markdown FROM scans WHERE id = %s AND company_id = %s",
-                    (scan_id, company_id),
+                    "SELECT status, started_at, completed_at, target_image, temporal_workflow_id, debug_bundle, crew_report_json, crew_report_markdown FROM scans WHERE id = %s AND workspace_id = %s",
+                    (scan_id, workspace_id),
                 )
             else:
                 cur.execute(
@@ -211,19 +211,19 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
 
     @with_identity
     async def GetScanStatus(self, request, context, identity):
-        company_id = identity.get("company_id")
+        workspace_id = identity.get("workspace_id")
         role = identity.get("role")
 
         # Superadmin/Admin can see all scans
         if role in ["superadmin", "admin"]:
-            company_id = None
-        elif not company_id:
+            workspace_id = None
+        elif not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
 
         row = await asyncio.to_thread(
-            self._get_scan_status_db, request.scan_id, company_id
+            self._get_scan_status_db, request.scan_id, workspace_id
         )
         if not row:
             await context.abort(
@@ -257,18 +257,18 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
             resp.completed_at.CopyFrom(to_pb_timestamp(completed_at))
         return resp
 
-    def _list_scans_db(self, company_id=None):
+    def _list_scans_db(self, workspace_id=None):
         conn = get_db_connection()
         try:
             cur = conn.cursor()
-            if company_id:
+            if workspace_id:
                 cur.execute(
-                    "SELECT s.id, s.temporal_workflow_id, s.target_image, s.status, s.started_at, s.completed_at, c.name, s.debug_bundle FROM scans s JOIN companies c ON s.company_id = c.id WHERE s.company_id = %s ORDER BY s.started_at DESC",
-                    (company_id,),
+                    "SELECT s.id, s.temporal_workflow_id, s.target_image, s.status, s.started_at, s.completed_at, c.name, s.debug_bundle FROM scans s JOIN workspaces c ON s.workspace_id = c.id WHERE s.workspace_id = %s ORDER BY s.started_at DESC",
+                    (workspace_id,),
                 )
             else:
                 cur.execute(
-                    "SELECT s.id, s.temporal_workflow_id, s.target_image, s.status, s.started_at, s.completed_at, c.name, s.debug_bundle FROM scans s JOIN companies c ON s.company_id = c.id ORDER BY s.started_at DESC"
+                    "SELECT s.id, s.temporal_workflow_id, s.target_image, s.status, s.started_at, s.completed_at, c.name, s.debug_bundle FROM scans s JOIN workspaces c ON s.workspace_id = c.id ORDER BY s.started_at DESC"
                 )
             rows = cur.fetchall()
             cur.close()
@@ -278,18 +278,18 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
 
     @with_identity
     async def ListScans(self, request, context, identity):
-        company_id = identity.get("company_id")
+        workspace_id = identity.get("workspace_id")
         role = identity.get("role")
 
         # Superadmin/Admin see all scans
         if role in ["superadmin", "admin"]:
-            company_id = None
-        elif not company_id:
+            workspace_id = None
+        elif not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
 
-        rows = await asyncio.to_thread(self._list_scans_db, company_id)
+        rows = await asyncio.to_thread(self._list_scans_db, workspace_id)
         scans = []
         for row in rows:
             (
@@ -317,14 +317,14 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
             scans.append(detail)
         return scan_pb2.ListScansResponse(scans=scans)
 
-    def _get_scan_report_db(self, scan_id, company_id=None):
+    def _get_scan_report_db(self, scan_id, workspace_id=None):
         conn = get_db_connection()
         try:
             cur = conn.cursor()
-            if company_id:
+            if workspace_id:
                 cur.execute(
-                    "SELECT report_pdf FROM scans WHERE id = %s AND company_id = %s",
-                    (scan_id, company_id),
+                    "SELECT report_pdf FROM scans WHERE id = %s AND workspace_id = %s",
+                    (scan_id, workspace_id),
                 )
             else:
                 cur.execute(
@@ -339,18 +339,18 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
 
     @with_identity
     async def GetScanReport(self, request, context, identity):
-        company_id = identity.get("company_id")
+        workspace_id = identity.get("workspace_id")
         role = identity.get("role")
 
         if role in ["superadmin", "admin"]:
-            company_id = None
-        elif not company_id:
+            workspace_id = None
+        elif not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
 
         pdf_bytes = await asyncio.to_thread(
-            self._get_scan_report_db, request.scan_id, company_id
+            self._get_scan_report_db, request.scan_id, workspace_id
         )
         if pdf_bytes is None:
             await context.abort(
@@ -360,8 +360,8 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
 
     @with_identity
     async def WatchScanStatus(self, request, context, identity):
-        company_id = identity.get("company_id")
-        if not company_id:
+        workspace_id = identity.get("workspace_id")
+        if not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
@@ -369,7 +369,7 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         # Optional: verify that the requested scan_id belongs to the company before registering
         if request.scan_id:
             row = await asyncio.to_thread(
-                self._get_scan_status_db, request.scan_id, company_id
+                self._get_scan_status_db, request.scan_id, workspace_id
             )
             if not row:
                 await context.abort(
@@ -392,7 +392,7 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
                         if request.scan_id != scan_id:
                             continue
                     elif not await asyncio.to_thread(
-                        self._get_scan_status_db, scan_id, company_id
+                        self._get_scan_status_db, scan_id, workspace_id
                     ):
                         continue
                     yield scan_pb2.WatchScanStatusResponse(

@@ -12,7 +12,7 @@ class InternalAuthService(internal_auth_pb2_grpc.InternalAuthServiceServicer):
     """gRPC service for verifying agent deployment tokens. Caching is handled by the API Gateway."""
 
     def _verify_token_db_sync(self, token: str) -> str:
-        """Synchronously verifies an agent token and returns the company_id."""
+        """Synchronously verifies an agent token and returns the workspace_id."""
         if not is_valid_agent_token_format(token):
             return None
 
@@ -22,7 +22,7 @@ class InternalAuthService(internal_auth_pb2_grpc.InternalAuthServiceServicer):
             conn = get_db_connection()
             cur = conn.cursor()
             cur.execute(
-                "SELECT id FROM companies WHERE deployment_token = %s",
+                "SELECT id FROM workspaces WHERE deployment_token = %s",
                 (token_hash,),
             )
             row = cur.fetchone()
@@ -41,9 +41,9 @@ class InternalAuthService(internal_auth_pb2_grpc.InternalAuthServiceServicer):
         self, request: internal_auth_pb2.VerifyTokenRequest, context
     ) -> internal_auth_pb2.VerifyTokenResponse:
         """gRPC handler for token verification."""
-        company_id = await asyncio.to_thread(self._verify_token_db_sync, request.token)
+        workspace_id = await asyncio.to_thread(self._verify_token_db_sync, request.token)
 
-        if not company_id:
+        if not workspace_id:
             return internal_auth_pb2.VerifyTokenResponse(valid=False, tenant_id="")
 
-        return internal_auth_pb2.VerifyTokenResponse(valid=True, tenant_id=company_id)
+        return internal_auth_pb2.VerifyTokenResponse(valid=True, tenant_id=workspace_id)

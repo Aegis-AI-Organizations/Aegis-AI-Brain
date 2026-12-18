@@ -82,32 +82,32 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
             return dt.replace(tzinfo=timezone.utc)
         return dt
 
-    def _resolve_company_scope(self, request_company_id: str, identity):
+    def _resolve_workspace_scope(self, request_workspace_id: str, identity):
         role = (identity.get("role") or "").lower()
-        identity_company_id = str(identity.get("company_id") or "")
+        identity_workspace_id = str(identity.get("workspace_id") or "")
 
         if role in INTERNAL_ROLES:
-            company_id = request_company_id or identity_company_id
-            if not company_id:
-                return None, grpc.StatusCode.INVALID_ARGUMENT, "Missing company_id"
-            return company_id, None, None
+            workspace_id = request_workspace_id or identity_workspace_id
+            if not workspace_id:
+                return None, grpc.StatusCode.INVALID_ARGUMENT, "Missing workspace_id"
+            return workspace_id, None, None
 
-        if not identity_company_id:
+        if not identity_workspace_id:
             return None, grpc.StatusCode.PERMISSION_DENIED, "Missing company scope"
 
-        if request_company_id and request_company_id != identity_company_id:
+        if request_workspace_id and request_workspace_id != identity_workspace_id:
             return (
                 None,
                 grpc.StatusCode.PERMISSION_DENIED,
                 "Cannot access another company agents",
             )
 
-        return identity_company_id, None, None
+        return identity_workspace_id, None, None
 
     def _agent_to_proto(self, agent: Agent):
         record = agent_pb2.AgentRecord(
             id=str(agent.id),
-            company_id=str(agent.company_id),
+            workspace_id=str(agent.workspace_id),
             name=agent.name or "",
             status=self._normalize_status(agent.status),
         )
@@ -144,11 +144,11 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
         from grpc_services.internal_auth import InternalAuthService
 
         # Reuse existing token verification logic
-        company_id = await asyncio.to_thread(
+        workspace_id = await asyncio.to_thread(
             InternalAuthService()._verify_token_db_sync, token
         )
 
-        if not company_id:
+        if not workspace_id:
             await context.abort(
                 grpc.StatusCode.UNAUTHENTICATED, "Invalid or inactive deployment token"
             )
@@ -163,7 +163,9 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
             with self.session_factory() as db:
                 existing = (
                     db.query(Agent)
-                    .filter(Agent.company_id == company_id, Agent.name == agent_name)
+                    .filter(
+                        Agent.workspace_id == workspace_id, Agent.name == agent_name
+                    )
                     .first()
                 )
 
@@ -175,7 +177,7 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                 else:
                     agent = Agent(
                         id=str(uuid.uuid4()),
-                        company_id=company_id,
+                        workspace_id=workspace_id,
                         name=agent_name,
                         status="IDLE",
                         token_hash=token_hash,
@@ -188,7 +190,7 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
         try:
             agent_id = await asyncio.to_thread(_save_agent)
             logger.info(
-                f"Agent registered/updated: {agent_id} for company {company_id}"
+                f"Agent registered/updated: {agent_id} for company {workspace_id}"
             )
             return agent_pb2.RegisterAgentResponse(
                 agent_id=agent_id, agent_secret=agent_secret
@@ -214,13 +216,13 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                     return None
                 agent.status = status_to_save
                 agent.last_seen = datetime.now(timezone.utc)
-                company_id = str(agent.company_id)
+                workspace_id = str(agent.workspace_id)
                 db.commit()
-                return company_id
+                return workspace_id
 
         try:
-            company_id = await asyncio.to_thread(_update_status)
-            if not company_id:
+            workspace_id = await asyncio.to_thread(_update_status)
+            if not workspace_id:
                 await context.abort(grpc.StatusCode.NOT_FOUND, "Agent not found")
 
             # If status is UPLOAD_COMPLETE, start the Temporal Ingest topology workflow!
@@ -249,7 +251,10 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                                         "bucket": MINIO_INGEST_BUCKET,
                                         "key": object_name,
                                         "agent_id": request.agent_id,
-                                        "company_id": company_id,
+                                        # Temporal dict key stays "company_id" here by
+                                        # design (Task 7): Worker-Ingest's IngestArgs
+                                        # struct must rename in the same deploy window.
+                                        "company_id": workspace_id,
                                     }
                                 ],
                                 id=workflow_id,
@@ -353,12 +358,12 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
 
                 # Verify bcrypt hash
                 is_valid = bcrypt.checkpw(secret.encode(), agent.token_hash.encode())
-                return is_valid, agent.company_id
+                return is_valid, agent.workspace_id
 
         try:
-            valid, company_id = await asyncio.to_thread(_verify)
+            valid, workspace_id = await asyncio.to_thread(_verify)
             return agent_pb2.VerifyAgentSecretResponse(
-                valid=valid, tenant_id=str(company_id) if valid else ""
+                valid=valid, tenant_id=str(workspace_id) if valid else ""
             )
         except Exception as e:
             logger.error(f"Error during agent secret verification: {e}")
@@ -366,8 +371,8 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
 
     @with_identity(verified_only=True)
     async def ListAgents(self, request, context, identity):
-        company_id, code, message = self._resolve_company_scope(
-            request.company_id, identity
+        workspace_id, code, message = self._resolve_workspace_scope(
+            request.workspace_id, identity
         )
         if code is not None:
             await context.abort(code, message)
@@ -376,7 +381,7 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
             with self.session_factory() as db:
                 return (
                     db.query(Agent)
-                    .filter(Agent.company_id == company_id)
+                    .filter(Agent.workspace_id == workspace_id)
                     .order_by(Agent.last_seen.desc(), Agent.created_at.desc())
                     .all()
                 )
@@ -387,15 +392,15 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                 agents=[self._agent_to_proto(agent) for agent in agents]
             )
         except Exception as e:
-            logger.error(f"Failed to list agents for company {company_id}: {e}")
+            logger.error(f"Failed to list agents for company {workspace_id}: {e}")
             await context.abort(
                 grpc.StatusCode.INTERNAL, "Database error listing agents"
             )
 
     @with_identity(verified_only=True)
     async def GetAgentStatusSummary(self, request, context, identity):
-        company_id, code, message = self._resolve_company_scope(
-            request.company_id, identity
+        workspace_id, code, message = self._resolve_workspace_scope(
+            request.workspace_id, identity
         )
         if code is not None:
             await context.abort(code, message)
@@ -404,7 +409,7 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
             with self.session_factory() as db:
                 return (
                     db.query(Agent)
-                    .filter(Agent.company_id == company_id)
+                    .filter(Agent.workspace_id == workspace_id)
                     .order_by(Agent.last_seen.desc(), Agent.created_at.desc())
                     .all()
                 )
@@ -430,7 +435,7 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
             return response
         except Exception as e:
             logger.error(
-                f"Failed to build agent status summary for company {company_id}: {e}"
+                f"Failed to build agent status summary for company {workspace_id}: {e}"
             )
             await context.abort(
                 grpc.StatusCode.INTERNAL, "Database error summarizing agents"

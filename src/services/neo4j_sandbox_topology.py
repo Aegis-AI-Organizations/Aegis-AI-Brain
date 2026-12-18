@@ -24,16 +24,16 @@ class Neo4jSandboxTopologyService:
         self.database = database
 
     def build_sandbox_topology(
-        self, company_id: str, target_ids: list[str] | None = None
+        self, workspace_id: str, target_ids: list[str] | None = None
     ) -> dict[str, Any]:
-        company_id = company_id.strip()
-        if not company_id:
+        workspace_id = workspace_id.strip()
+        if not workspace_id:
             return {"containers": [], "databaseSchemas": [], "externalMocks": []}
 
         normalized_ids = sorted(
             {target_id.strip() for target_id in target_ids or [] if target_id.strip()}
         )
-        parameters: dict[str, Any] = {"company_id": company_id}
+        parameters: dict[str, Any] = {"workspace_id": workspace_id}
         target_filter = ""
         if normalized_ids:
             parameters["target_ids"] = normalized_ids
@@ -44,7 +44,7 @@ class Neo4jSandboxTopologyService:
                 OR c.name IN $target_ids
                 OR EXISTS {
                   MATCH (r:Route)
-                  WHERE r.companyId = $company_id
+                  WHERE r.workspaceId = $workspace_id
                     AND (
                       r.id IN $target_ids
                       OR r.rawId IN $target_ids
@@ -63,7 +63,7 @@ class Neo4jSandboxTopologyService:
 
         cypher = """
         MATCH (c:Container)
-        WHERE c.companyId = $company_id
+        WHERE c.workspaceId = $workspace_id
           AND coalesce(c.image, "") <> ""
           {target_filter}
         RETURN
@@ -84,15 +84,15 @@ class Neo4jSandboxTopologyService:
         """.format(target_filter=target_filter)
 
         logger.info(
-            "Building sandbox topology from Neo4j company_id=%s selected_targets=%d",
-            company_id,
+            "Building sandbox topology from Neo4j workspace_id=%s selected_targets=%d",
+            workspace_id,
             len(normalized_ids),
         )
         rows = self._execute_query(cypher, parameters)
         containers = [self._row_to_container(row) for row in rows if len(row) >= 8]
         containers = [container for container in containers if container.get("image")]
-        routes = self._load_routes(company_id, containers, normalized_ids)
-        database_schemas = self._load_database_schemas(company_id, containers)
+        routes = self._load_routes(workspace_id, containers, normalized_ids)
+        database_schemas = self._load_database_schemas(workspace_id, containers)
 
         logger.info(
             "Neo4j sandbox topology contains %d container workload(s), %d route(s), and %d database schema(s)",
@@ -109,7 +109,7 @@ class Neo4jSandboxTopologyService:
 
     def _load_routes(
         self,
-        company_id: str,
+        workspace_id: str,
         containers: list[dict[str, Any]],
         target_ids: list[str],
     ) -> list[dict[str, str]]:
@@ -123,7 +123,7 @@ class Neo4jSandboxTopologyService:
             return []
 
         parameters: dict[str, Any] = {
-            "company_id": company_id,
+            "workspace_id": workspace_id,
             "workload_names": workload_names,
             "raw_ids": raw_ids,
             "target_ids": target_ids,
@@ -145,7 +145,7 @@ class Neo4jSandboxTopologyService:
 
         cypher = """
         MATCH (r:Route)
-        WHERE r.companyId = $company_id
+        WHERE r.workspaceId = $workspace_id
           AND coalesce(r.sourceName, "") <> ""
           AND coalesce(r.targetName, "") <> ""
           {route_filter}
@@ -181,7 +181,7 @@ class Neo4jSandboxTopologyService:
 
     def _load_database_schemas(
         self,
-        company_id: str,
+        workspace_id: str,
         containers: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         source_container_names = sorted(
@@ -204,14 +204,14 @@ class Neo4jSandboxTopologyService:
             return []
 
         parameters: dict[str, Any] = {
-            "company_id": company_id,
+            "workspace_id": workspace_id,
             "source_container_names": source_container_names,
             "source_container_ids": source_container_ids,
         }
 
         cypher = """
         MATCH (d:DatabaseSchema)
-        WHERE d.companyId = $company_id
+        WHERE d.workspaceId = $workspace_id
           AND (
             d.sourceContainerId IN $source_container_ids
             OR d.sourceContainerName IN $source_container_names
@@ -404,9 +404,9 @@ class Neo4jSandboxTopologyService:
 
 
 def build_sandbox_topology(
-    company_id: str, target_ids: list[str] | None = None
+    workspace_id: str, target_ids: list[str] | None = None
 ) -> dict[str, Any]:
     return Neo4jSandboxTopologyService().build_sandbox_topology(
-        company_id=company_id,
+        workspace_id=workspace_id,
         target_ids=target_ids,
     )

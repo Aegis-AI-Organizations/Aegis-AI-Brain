@@ -14,16 +14,16 @@ from grpc_services.utils import verified_identity
 class MockContext:
     def __init__(self, metadata=None):
         self._metadata = metadata or [
-            ("company-id", "test-company"),
+            ("workspace-id", "test-workspace"),
             ("user-id", "test-user"),
             ("role", "operator"),
         ]
         metadata_map = dict(self._metadata)
-        if metadata_map.get("user-id") and metadata_map.get("company-id"):
+        if metadata_map.get("user-id") and metadata_map.get("workspace-id"):
             verified_identity.set(
                 {
                     "user_id": metadata_map.get("user-id"),
-                    "company_id": metadata_map.get("company-id"),
+                    "workspace_id": metadata_map.get("workspace-id"),
                     "role": metadata_map.get("role"),
                 }
             )
@@ -64,15 +64,13 @@ async def test_scan_service_start(mock_get_db, mock_minio, mock_adjust):
     args, kwargs = temporal_client.start_workflow.call_args
     assert args[0] == "GraphDrivenPentestWorkflow"
     # Plain custom images are routed through a MinIO topology artifact.
-    assert kwargs["args"][1] == (
-        f"minio:custom-image-scans/{response.scan_id}.json"
-    )
-    assert kwargs["args"][2] == "test-company"
+    assert kwargs["args"][1] == (f"minio:custom-image-scans/{response.scan_id}.json")
+    assert kwargs["args"][2] == "test-workspace"
     assert kwargs["args"][3] == ""
     assert kwargs["args"][4] == 5
 
     mock_adjust.assert_called_once_with(
-        "test-company", -5, "SCAN_START", response.scan_id
+        "test-workspace", -5, "SCAN_START", response.scan_id
     )
 
 
@@ -105,7 +103,7 @@ async def test_scan_service_start_persists_short_topology_target(
     assert kwargs["args"][1] == target_image
     assert kwargs["args"][4] == 10
     mock_adjust.assert_called_once_with(
-        "test-company", -10, "SCAN_START", response.scan_id
+        "test-workspace", -10, "SCAN_START", response.scan_id
     )
 
 
@@ -186,7 +184,7 @@ async def test_scan_service_list(mock_get_db):
             "COMPLETED",
             datetime.now(),
             None,
-            "Company X",
+            "Workspace X",
             "s3://aegis-debug/debug-bundles/test-id/bundle.tar.gz",
         )
     ]
@@ -427,8 +425,8 @@ async def test_scan_service_watch_all_ignores_other_workspace():
 
     servicer = ScanService(AsyncMock())
     servicer._get_scan_status_db = MagicMock(
-        side_effect=lambda scan_id, company_id: ("RUNNING",)
-        if scan_id == "own-scan" and company_id == "test-company"
+        side_effect=lambda scan_id, workspace_id: ("RUNNING",)
+        if scan_id == "own-scan" and workspace_id == "test-workspace"
         else None
     )
     stream = servicer.WatchScanStatus(scan_pb2.WatchScanStatusRequest(), MockContext())

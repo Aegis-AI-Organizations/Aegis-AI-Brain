@@ -1,5 +1,5 @@
 from models.base import Base
-from models.company import Company
+from models.workspace import Workspace
 from models.user import User, UserRole, UserActivationStatus
 from models.refresh_token import RefreshToken
 from models.license import License
@@ -13,7 +13,7 @@ from models.workspace_invitation import WorkspaceInvitation
 
 __all__ = [
     "Base",
-    "Company",
+    "Workspace",
     "User",
     "UserRole",
     "UserActivationStatus",

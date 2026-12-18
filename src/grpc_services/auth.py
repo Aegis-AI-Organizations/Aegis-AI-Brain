@@ -15,7 +15,7 @@ from config.config import JWT_SECRET
 from config.db import get_session_factory
 from sqlalchemy.orm import joinedload
 from models.onboarding_invitation import OnboardingInvitation
-from models.company import Company
+from models.workspace import Workspace
 from models.token_ledger import TokenLedger
 from models.refresh_token import RefreshToken
 from models.user import User, UserActivationStatus, UserRole
@@ -58,12 +58,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         """Generates a JWT Access Token valid for 15 minutes."""
         payload = {
             "sub": str(user.id),
-            "company_id": str(membership.company_id if membership else user.company_id)
-            if (membership or user.company_id)
-            else None,
-            "workspace_id": str(membership.company_id)
+            "workspace_id": str(membership.workspace_id)
             if membership
-            else (str(user.company_id) if user.company_id else None),
+            else (str(user.workspace_id) if user.workspace_id else None),
             "email": user.email,
             "role": membership.role if membership else user.role,
             "iat": datetime.now(timezone.utc),
@@ -84,7 +81,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         if not memberships:
             return None
         selected = next(
-            (m for m in memberships if m.company_id == user.company_id), None
+            (m for m in memberships if m.workspace_id == user.workspace_id), None
         )
         if selected:
             return selected
@@ -92,18 +89,19 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             (
                 m
                 for m in memberships
-                if m.company.visibility == "private" and m.company.owner_id == user.id
+                if m.workspace.visibility == "private"
+                and m.workspace.owner_id == user.id
             ),
             None,
         )
         selected = selected or next(iter(memberships), None)
         if selected:
-            user.company_id = selected.company_id
+            user.workspace_id = selected.workspace_id
         return selected
 
     def _access_token_for_user(self, db, user):
         membership = self._active_membership(db, user)
-        if user.company_id and membership is None:
+        if user.workspace_id and membership is None:
             return None
         return self._generate_access_token(user, membership)
 
@@ -149,22 +147,24 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
                 db.add(user)
                 db.flush()
-                company = Company(
+                workspace = Workspace(
                     id=uuid.uuid4(),
                     name=f"{name}'s workspace",
                     visibility="private",
                     owner_id=user.id,
                     token_balance=100,
                 )
-                db.add(company)
+                db.add(workspace)
                 db.flush()
-                user.company_id = company.id
+                user.workspace_id = workspace.id
                 db.add(
                     WorkspaceMembership(
-                        user_id=user.id, company_id=company.id, role=UserRole.owner
+                        user_id=user.id, workspace_id=workspace.id, role=UserRole.owner
                     )
                 )
-                db.add(TokenLedger(company_id=company.id, amount=100, reason="welcome"))
+                db.add(
+                    TokenLedger(workspace_id=workspace.id, amount=100, reason="welcome")
+                )
                 db.flush()
                 access_token, refresh_token = self._create_session_tokens(db, user)
                 db.commit()
@@ -240,7 +240,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             membership = db.get(WorkspaceMembership, (user_uuid, workspace_uuid))
             if not membership:
                 return None, AuthErrorCode.FORBIDDEN
-            user.company_id = membership.company_id
+            user.workspace_id = membership.workspace_id
             token = self._generate_access_token(user, membership)
             db.commit()
             return token, AuthErrorCode.SUCCESS
@@ -263,7 +263,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         with self.session_factory() as db:
             invitation = (
                 db.query(OnboardingInvitation)
-                .options(joinedload(OnboardingInvitation.user).joinedload(User.company))
+                .options(
+                    joinedload(OnboardingInvitation.user).joinedload(User.workspace)
+                )
                 .filter(OnboardingInvitation.token_hash == hash_token(invitation_token))
                 .first()
             )
@@ -274,7 +276,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             user = invitation.user
             if not user:
                 return None, AuthErrorCode.USER_NOT_FOUND
-            if not user.company:
+            if not user.workspace:
                 return None, AuthErrorCode.USER_NOT_FOUND
 
             if (
@@ -290,7 +292,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 user.activation_status = UserActivationStatus.active
                 if user.role == UserRole.owner:
                     agent_token = generate_agent_token()
-                    user.company.deployment_token = hash_token(agent_token)
+                    user.workspace.deployment_token = hash_token(agent_token)
                 invitation.used_at = datetime.now(timezone.utc)
                 access_token, refresh_token = self._create_session_tokens(db, user)
                 db.commit()
@@ -409,18 +411,18 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
         return auth_pb2.RefreshResponse(access_token=access_token)
 
-    def _get_me_db_sync(self, user_id: str, company_id: str, role: str):
+    def _get_me_db_sync(self, user_id: str, workspace_id: str, role: str):
         """Synchronous part of GetMe logic."""
         with self.session_factory() as db:
             user = (
                 db.query(User)
-                .options(joinedload(User.company))
+                .options(joinedload(User.workspace))
                 .filter(User.id == uuid.UUID(user_id))
                 .first()
             )
             if not user or not user.is_active:
                 return None, AuthErrorCode.USER_INACTIVE
-            company = db.get(Company, uuid.UUID(company_id))
+            workspace = db.get(Workspace, uuid.UUID(workspace_id))
 
             # Extract data while session is open to avoid DetachedInstanceError
             user_data = {
@@ -429,9 +431,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "avatar_url": user.avatar_url or "",
                 "email": user.email,
                 "role": role,
-                "company_id": company_id,
-                "company_name": company.name if company else "",
-                "workspace_visibility": company.visibility if company else "",
+                "workspace_id": workspace_id,
+                "company_name": workspace.name if workspace else "",
+                "workspace_visibility": workspace.visibility if workspace else "",
             }
 
             return user_data, AuthErrorCode.SUCCESS
@@ -443,7 +445,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
         try:
             user, code = await asyncio.to_thread(
-                self._get_me_db_sync, user_id, identity["company_id"], identity["role"]
+                self._get_me_db_sync,
+                user_id,
+                identity["workspace_id"],
+                identity["role"],
             )
         except Exception:
             logger.exception("Unexpected error in GetMe RPC")
@@ -461,7 +466,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             name=user["name"],
             email=user["email"],
             role=user["role"],
-            company_id=user["company_id"],
+            workspace_id=user["workspace_id"],
             company_name=user["company_name"],
             avatar_url=user["avatar_url"],
             workspace_visibility=user["workspace_visibility"],

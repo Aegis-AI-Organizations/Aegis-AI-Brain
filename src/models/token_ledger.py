@@ -15,8 +15,8 @@ class TokenLedger(Base):
     __tablename__ = "token_ledger"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    company_id: Mapped[UUID] = mapped_column(
-        ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
     )
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
     reason: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -30,4 +30,4 @@ class TokenLedger(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<TokenLedger(company_id={self.company_id}, amount={self.amount}, reason={self.reason!r})>"
+        return f"<TokenLedger(workspace_id={self.workspace_id}, amount={self.amount}, reason={self.reason!r})>"

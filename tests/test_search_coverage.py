@@ -1,14 +1,14 @@
 import pytest
 import uuid
 from unittest.mock import MagicMock, patch
-from grpc_services.company import CompanyService
+from grpc_services.workspace import WorkspaceService
 from grpc_services.auth import AuthService, AuthErrorCode
 from aegis.v2 import company_pb2, auth_pb2
 
 
 @pytest.mark.asyncio
 async def test_company_search_with_query():
-    service = CompanyService(email_service=MagicMock())
+    service = WorkspaceService(email_service=MagicMock())
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {"user_id": str(uuid.uuid4()), "role": "superadmin"}
@@ -105,14 +105,14 @@ async def test_auth_remove_avatar_success():
 
 @pytest.mark.asyncio
 async def test_company_list_owner_visibility():
-    service = CompanyService(email_service=MagicMock())
-    company_id = str(uuid.uuid4())
+    service = WorkspaceService(email_service=MagicMock())
+    workspace_id = str(uuid.uuid4())
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": company_id,
+            "workspace_id": workspace_id,
         }
 
         with patch.object(
@@ -125,4 +125,4 @@ async def test_company_list_owner_visibility():
             await service.ListCompanies(request, context)
 
             mock_db.assert_called_once()
-            assert mock_db.call_args[0][2] == company_id
+            assert mock_db.call_args[0][2] == workspace_id

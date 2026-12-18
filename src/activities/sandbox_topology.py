@@ -7,6 +7,6 @@ from services.neo4j_sandbox_topology import (
 
 @activity.defn
 async def build_sandbox_topology(
-    company_id: str, target_ids: list[str] | None = None
+    workspace_id: str, target_ids: list[str] | None = None
 ) -> dict:
-    return query_sandbox_topology(company_id=company_id, target_ids=target_ids)
+    return query_sandbox_topology(workspace_id=workspace_id, target_ids=target_ids)

@@ -25,8 +25,8 @@ class Scan(Base):
     __tablename__ = "scans"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    company_id: Mapped[Optional[UUID]] = mapped_column(
-        ForeignKey("companies.id", ondelete="CASCADE"), nullable=True
+    workspace_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True
     )
     temporal_workflow_id: Mapped[str] = mapped_column(
         String(255), unique=True, nullable=False

@@ -10,7 +10,7 @@ VALID_AGENT_TOKEN = "ag_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg"
 
 
 def test_verify_token_success():
-    """Valid active token returns the associated company_id."""
+    """Valid active token returns the associated workspace_id."""
     service = InternalAuthService()
     mock_conn = MagicMock()
     mock_cursor = mock_conn.cursor.return_value
@@ -21,7 +21,7 @@ def test_verify_token_success():
 
     assert result == "company-abc"
     mock_cursor.execute.assert_called_once_with(
-        "SELECT id FROM companies WHERE deployment_token = %s",
+        "SELECT id FROM workspaces WHERE deployment_token = %s",
         (hash_token(VALID_AGENT_TOKEN),),
     )
     mock_conn.close.assert_called_once()

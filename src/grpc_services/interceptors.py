@@ -34,7 +34,7 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
     def _resolve_identity(self, payload):
         try:
             user_id = UUID(payload["sub"])
-            company_id = UUID(payload["company_id"])
+            workspace_id = UUID(payload["workspace_id"])
             with (
                 getattr(self, "_session_factory", None) or get_session_factory()
             )() as db:
@@ -51,18 +51,18 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                         UserRole.support,
                         UserRole.commercial,
                     }
-                    and user.company_id is None
+                    and user.workspace_id is None
                 ):
                     return {
                         "user_id": str(user_id),
-                        "company_id": str(company_id),
+                        "workspace_id": str(workspace_id),
                         "role": user.role.value,
                     }
-                membership = db.get(WorkspaceMembership, (user_id, company_id))
+                membership = db.get(WorkspaceMembership, (user_id, workspace_id))
                 if membership:
                     return {
                         "user_id": str(user_id),
-                        "company_id": str(company_id),
+                        "workspace_id": str(workspace_id),
                         "role": membership.role.value,
                     }
         except (KeyError, ValueError, TypeError):
@@ -139,7 +139,7 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                 try:
                     payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
                     identity = None
-                    if payload.get("sub") and payload.get("company_id"):
+                    if payload.get("sub") and payload.get("workspace_id"):
                         identity = await asyncio.to_thread(
                             self._resolve_identity, payload
                         )

@@ -22,15 +22,15 @@ def agent_service():
 @pytest.mark.asyncio
 async def test_register_agent_success(agent_service):
     token = VALID_AGENT_TOKEN
-    company_id = "comp_123"
+    workspace_id = "comp_123"
     request = agent_pb2.RegisterAgentRequest(token=token, name="TestAgent")
     context = AsyncMock(spec=grpc.aio.ServicerContext)
 
     # Mock the internal auth verification
     with patch(
         "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
-        return_value=company_id,
-    ), patch("asyncio.to_thread", side_effect=[company_id, None]):
+        return_value=workspace_id,
+    ), patch("asyncio.to_thread", side_effect=[workspace_id, None]):
         response = await agent_service.RegisterAgent(request, context)
         assert response.agent_id is not None
 
@@ -38,13 +38,13 @@ async def test_register_agent_success(agent_service):
 @pytest.mark.asyncio
 async def test_register_agent_reuses_existing_agent(agent_service):
     token = VALID_AGENT_TOKEN
-    company_id = "comp_123"
+    workspace_id = "comp_123"
     request = agent_pb2.RegisterAgentRequest(token=token, name="TestAgent")
     context = AsyncMock(spec=grpc.aio.ServicerContext)
 
     existing_agent = MagicMock()
     existing_agent.id = uuid.uuid4()
-    existing_agent.company_id = company_id
+    existing_agent.workspace_id = workspace_id
     existing_agent.name = "TestAgent"
     existing_agent.status = "OLD"
     existing_agent.last_seen = None
@@ -65,7 +65,7 @@ async def test_register_agent_reuses_existing_agent(agent_service):
 
     with patch(
         "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
-        return_value=company_id,
+        return_value=workspace_id,
     ), patch("asyncio.to_thread", new=passthrough_to_thread):
         response = await agent_service.RegisterAgent(request, context)
 
@@ -217,7 +217,7 @@ async def test_list_agents_for_current_company(agent_service):
     now = datetime.now(timezone.utc)
     agent = MagicMock()
     agent.id = uuid.uuid4()
-    agent.company_id = uuid.uuid4()
+    agent.workspace_id = uuid.uuid4()
     agent.name = "prod-agent"
     agent.status = "IDLE"
     agent.last_seen = now
@@ -225,7 +225,7 @@ async def test_list_agents_for_current_company(agent_service):
     request = agent_pb2.ListAgentsRequest()
     context = AsyncMock(spec=grpc.aio.ServicerContext)
     identity_token = verified_identity.set(
-        {"user_id": "user-1", "company_id": str(agent.company_id), "role": "owner"}
+        {"user_id": "user-1", "workspace_id": str(agent.workspace_id), "role": "owner"}
     )
 
     try:
@@ -236,20 +236,20 @@ async def test_list_agents_for_current_company(agent_service):
 
     assert len(response.agents) == 1
     assert response.agents[0].id == str(agent.id)
-    assert response.agents[0].company_id == str(agent.company_id)
+    assert response.agents[0].workspace_id == str(agent.workspace_id)
     assert response.agents[0].name == "prod-agent"
     assert response.agents[0].status == "IDLE"
 
 
 @pytest.mark.asyncio
 async def test_list_agents_blocks_cross_company_access(agent_service):
-    request = agent_pb2.ListAgentsRequest(company_id="other-company")
+    request = agent_pb2.ListAgentsRequest(workspace_id="other-company")
     context = AsyncMock(spec=grpc.aio.ServicerContext)
     context.abort.side_effect = grpc.aio.AbortError(
         grpc.StatusCode.PERMISSION_DENIED, "forbidden"
     )
     identity_token = verified_identity.set(
-        {"user_id": "user-1", "company_id": "company-1", "role": "owner"}
+        {"user_id": "user-1", "workspace_id": "company-1", "role": "owner"}
     )
 
     try:
@@ -274,7 +274,7 @@ async def test_agent_status_summary_counts_active_and_inactive(agent_service):
     request = agent_pb2.GetAgentStatusSummaryRequest()
     context = AsyncMock(spec=grpc.aio.ServicerContext)
     identity_token = verified_identity.set(
-        {"user_id": "user-1", "company_id": "company-1", "role": "viewer"}
+        {"user_id": "user-1", "workspace_id": "company-1", "role": "viewer"}
     )
 
     try:

@@ -1,19 +1,19 @@
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from models import Base, Company, User
+from models import Base, Workspace, User
 
 
 def test_workspace_metadata_supports_multiple_memberships():
     memberships = Base.metadata.tables["workspace_memberships"]
     invitations = Base.metadata.tables["workspace_invitations"]
 
-    assert {"user_id", "company_id", "role"} <= set(memberships.columns.keys())
+    assert {"user_id", "workspace_id", "role"} <= set(memberships.columns.keys())
     assert {column.name for column in memberships.primary_key.columns} == {
         "user_id",
-        "company_id",
+        "workspace_id",
     }
     assert {
-        "company_id",
+        "workspace_id",
         "email",
         "role",
         "token_hash",
@@ -21,9 +21,9 @@ def test_workspace_metadata_supports_multiple_memberships():
         "consumed_at",
         "invited_by",
     } <= set(invitations.columns.keys())
-    assert not Company.__table__.c.name.unique
-    assert Company.__table__.c.visibility.server_default.arg.text == "'private'"
-    assert User.owned_company.property.uselist is True
+    assert not Workspace.__table__.c.name.unique
+    assert Workspace.__table__.c.visibility.server_default.arg.text == "'private'"
+    assert User.owned_workspace.property.uselist is True
 
 
 def test_workspace_migration_follows_actual_head():

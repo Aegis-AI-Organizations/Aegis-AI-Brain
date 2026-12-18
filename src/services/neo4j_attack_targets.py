@@ -129,13 +129,13 @@ class Neo4jAttackTargetService:
 
     def identify_attack_targets(
         self,
-        company_id: str,
+        workspace_id: str,
         agent_id: str | None = None,
         target_ids: list[str] | None = None,
         limit: int = 10,
     ) -> list[dict[str, Any]]:
-        company_id = company_id.strip()
-        if not company_id:
+        workspace_id = workspace_id.strip()
+        if not workspace_id:
             return []
 
         normalized_target_ids = sorted(
@@ -145,7 +145,7 @@ class Neo4jAttackTargetService:
         agent_target_filter = ""
         selected_target_filter = ""
         query_params: dict[str, Any] = {
-            "company_id": company_id,
+            "workspace_id": workspace_id,
             "critical_keywords": CRITICAL_KEYWORDS,
             "limit": max(1, int(limit)),
         }
@@ -164,7 +164,7 @@ class Neo4jAttackTargetService:
             OR target.sourceName IN $target_ids
             OR EXISTS {
               MATCH (c:Container)
-              WHERE c.companyId = $company_id
+              WHERE c.workspaceId = $workspace_id
                 AND (c.id IN $target_ids OR c.rawId IN $target_ids OR c.name IN $target_ids)
                 AND (
                   target.targetName = c.name
@@ -178,7 +178,7 @@ class Neo4jAttackTargetService:
 
         cypher = """
         MATCH (entry:Route)
-        WHERE entry.companyId = $company_id
+        WHERE entry.workspaceId = $workspace_id
           {agent_entry_filter}
           AND (
             coalesce(entry.publishedPort, 0) IN [80, 443]
@@ -186,7 +186,7 @@ class Neo4jAttackTargetService:
             OR toLower(coalesce(entry.protocol, "")) IN ["http", "https"]
           )
         MATCH (target:Route)
-        WHERE target.companyId = $company_id
+        WHERE target.workspaceId = $workspace_id
           {agent_target_filter}
           {selected_target_filter}
           AND entry.id <> target.id
@@ -204,7 +204,7 @@ class Neo4jAttackTargetService:
         MATCH p = shortestPath((entry)-[:ROUTE_FROM|ROUTE_TO*..8]-(target))
         WHERE p IS NOT NULL
         OPTIONAL MATCH (target_container:Container)
-        WHERE target_container.companyId = $company_id
+        WHERE target_container.workspaceId = $workspace_id
           AND (
             target.targetName = target_container.name
             OR target.sourceName = target_container.name
@@ -248,8 +248,8 @@ class Neo4jAttackTargetService:
         )
 
         logger.info(
-            "Querying Neo4j for attack targets company_id=%s agent_id=%s selected_targets=%d limit=%s",
-            company_id,
+            "Querying Neo4j for attack targets workspace_id=%s agent_id=%s selected_targets=%d limit=%s",
+            workspace_id,
             agent_id,
             len(normalized_target_ids),
             limit,
@@ -333,7 +333,7 @@ class Neo4jAttackTargetService:
     def _direct_selected_targets_query(agent_target_filter: str) -> str:
         return """
         MATCH (target:Route)
-        WHERE target.companyId = $company_id
+        WHERE target.workspaceId = $workspace_id
           __AGENT_TARGET_FILTER__
           AND (
             target.id IN $target_ids
@@ -342,7 +342,7 @@ class Neo4jAttackTargetService:
             OR target.sourceName IN $target_ids
             OR EXISTS {
               MATCH (c:Container)
-              WHERE c.companyId = $company_id
+              WHERE c.workspaceId = $workspace_id
                 AND (c.id IN $target_ids OR c.rawId IN $target_ids OR c.name IN $target_ids)
                 AND (
                   target.targetName = c.name
@@ -353,7 +353,7 @@ class Neo4jAttackTargetService:
             }
           )
         OPTIONAL MATCH (target_container:Container)
-        WHERE target_container.companyId = $company_id
+        WHERE target_container.workspaceId = $workspace_id
           AND (
             target.targetName = target_container.name
             OR target.sourceName = target_container.name
@@ -403,13 +403,13 @@ class Neo4jAttackTargetService:
 
 
 def identify_attack_targets(
-    company_id: str,
+    workspace_id: str,
     agent_id: str | None = None,
     target_ids: list[str] | None = None,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
     return Neo4jAttackTargetService().identify_attack_targets(
-        company_id=company_id,
+        workspace_id=workspace_id,
         agent_id=agent_id,
         target_ids=target_ids,
         limit=limit,

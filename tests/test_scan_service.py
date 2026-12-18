@@ -148,7 +148,7 @@ async def test_custom_image_topology_passes_real_sandbox_validation(registry_ref
     sandbox_request = await GraphDrivenPentestWorkflow()._build_sandbox_request(
         scan_id="s",
         target_image=payload["target_image"],
-        company_id="c",
+        workspace_id="c",
         selected_target_ids=None,
         attack_targets=[],
         artifact_sandbox_request=payload["sandbox_request"],

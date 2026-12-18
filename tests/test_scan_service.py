@@ -59,7 +59,9 @@ async def test_custom_image_without_registry_builds_zero_port_topology(scan_serv
     key, artifact = _uploaded_artifact(mock_client)
     assert artifact["target_image"] == "gitea/gitea:1.22"
     assert artifact["topology"] == {
-        "workloads": [{"name": "target", "image": "gitea/gitea:1.22"}]
+        "workloads": [{"name": "target", "image": "gitea/gitea:1.22"}],
+        "databaseSchemas": [],
+        "externalMocks": [],
     }
     args = scan_service.temporal_client.start_workflow.call_args.kwargs["args"]
     assert args[1] == f"minio:{key}"
@@ -119,11 +121,39 @@ def test_is_custom_image_target_cases():
 
 def test_build_custom_image_topology_registry_ref_only_when_given():
     assert _build_custom_image_topology("img:1", None) == {
-        "workloads": [{"name": "target", "image": "img:1"}]
+        "workloads": [{"name": "target", "image": "img:1"}],
+        "databaseSchemas": [],
+        "externalMocks": [],
     }
-    assert _build_custom_image_topology("img:1", "r")["workloads"][0]["registry"] == {
-        "ref": "r"
-    }
+    with_ref = _build_custom_image_topology("img:1", "r")
+    assert with_ref["workloads"][0]["registry"] == {"ref": "r"}
+    assert with_ref["databaseSchemas"] == [] and with_ref["externalMocks"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("registry_ref", [None, "scan-ref"])
+async def test_custom_image_topology_passes_real_sandbox_validation(registry_ref):
+    from activities.minio_artifacts import _artifact_payload
+    from services.sandbox_topology_validation import (
+        validate_sandbox_topology_request,
+    )
+    from workflows.graph_pentest_workflow import GraphDrivenPentestWorkflow
+
+    topology = _build_custom_image_topology("gitea/gitea:1.22", registry_ref)
+    content = json.dumps(
+        {"topology": topology, "target_image": "gitea/gitea:1.22"},
+        separators=(",", ":"),
+    )
+    payload = _artifact_payload("bucket", "custom-image-scans/s.json", content)
+    sandbox_request = await GraphDrivenPentestWorkflow()._build_sandbox_request(
+        scan_id="s",
+        target_image=payload["target_image"],
+        company_id="c",
+        selected_target_ids=None,
+        attack_targets=[],
+        artifact_sandbox_request=payload["sandbox_request"],
+    )
+    validate_sandbox_topology_request(sandbox_request)
 
 
 def test_upload_creates_bucket_when_missing():

@@ -63,6 +63,20 @@ async def test_auth_interceptor_no_auth_header():
 
 
 @pytest.mark.asyncio
+async def test_redeem_registry_credential_is_public_without_authorization():
+    interceptor = AuthInterceptor()
+    handler = AsyncMock()
+    continuation = AsyncMock(return_value=handler)
+    details = MockHandlerCallDetails(
+        [], method="/aegis.v2.InternalAuthService/RedeemRegistryCredential"
+    )
+
+    result = await interceptor.intercept_service(continuation, details)
+
+    assert result is handler
+
+
+@pytest.mark.asyncio
 async def test_auth_interceptor_invalid_token():
     verified_identity.set(None)
     interceptor = AuthInterceptor()

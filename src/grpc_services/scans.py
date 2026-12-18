@@ -68,7 +68,7 @@ def _build_custom_image_topology(target_image: str, registry_ref: str | None) ->
     workload = {"name": "target", "image": target_image}
     if registry_ref:
         workload["registry"] = {"ref": registry_ref}
-    return {"workloads": [workload]}
+    return {"workloads": [workload], "databaseSchemas": [], "externalMocks": []}
 
 
 def _upload_custom_image_artifact(

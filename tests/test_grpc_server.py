@@ -45,8 +45,9 @@ async def test_ping_service():
 
 @pytest.mark.asyncio
 @patch("grpc_services.scans.BillingService._adjust_tokens_db_sync")
+@patch("grpc_services.scans.Minio")
 @patch("grpc_services.scans.get_db_connection")
-async def test_scan_service_start(mock_get_db, mock_adjust):
+async def test_scan_service_start(mock_get_db, mock_minio, mock_adjust):
     mock_conn = mock_get_db.return_value
     mock_cursor = mock_conn.cursor.return_value
     mock_cursor.fetchone.return_value = (datetime.now(),)
@@ -62,7 +63,8 @@ async def test_scan_service_start(mock_get_db, mock_adjust):
     temporal_client.start_workflow.assert_awaited_once()
     args, kwargs = temporal_client.start_workflow.call_args
     assert args[0] == "GraphDrivenPentestWorkflow"
-    assert kwargs["args"][1] == "nginx:latest"
+    # Plain custom images are routed through a MinIO topology artifact.
+    assert kwargs["args"][1] == (f"minio:custom-image-scans/{response.scan_id}.json")
     assert kwargs["args"][2] == "test-workspace"
     assert kwargs["args"][3] == ""
     assert kwargs["args"][4] == 5
@@ -276,8 +278,11 @@ async def test_vulnerability_service_evidences(mock_get_db):
 
 @pytest.mark.asyncio
 @patch("grpc_services.scans.BillingService._adjust_tokens_db_sync")
+@patch("grpc_services.scans.Minio")
 @patch("grpc_services.scans.get_db_connection")
-async def test_scan_service_start_failure_compensation(mock_get_db, mock_adjust):
+async def test_scan_service_start_failure_compensation(
+    mock_get_db, mock_minio, mock_adjust
+):
     mock_conn = mock_get_db.return_value
     mock_cursor = mock_conn.cursor.return_value
     mock_cursor.fetchone.return_value = (datetime.now(),)

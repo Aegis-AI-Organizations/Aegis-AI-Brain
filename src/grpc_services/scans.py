@@ -1,17 +1,28 @@
 import asyncio
+import io
+import json
 import logging
 import uuid
 import grpc
+from minio import Minio
 from config.db import get_db_connection
 import aegis.v2.scan_pb2 as scan_pb2
 import aegis.v2.scan_pb2_grpc as scan_pb2_grpc
 from .utils import to_pb_timestamp, with_identity
 from .broadcaster import broadcaster
 from .billing import BillingService, PRICING_MATRIX
-from config.config import BRAIN_TASK_QUEUE
+from config.config import (
+    BRAIN_TASK_QUEUE,
+    MINIO_ACCESS_KEY,
+    MINIO_ENDPOINT,
+    MINIO_INGEST_BUCKET,
+    MINIO_SECRET_KEY,
+    MINIO_SECURE,
+)
 from models.audit_log import AuditLog
 from config.db import get_session_factory
 from services.neo4j_sandbox_topology import build_sandbox_topology
+from services.registry_credentials import store_registry_credential
 
 logger = logging.getLogger("aegis_brain_grpc")
 
@@ -42,6 +53,52 @@ def normalize_persisted_target_image(target_image: str) -> str:
         return value
 
     return value[: MAX_SCAN_TARGET_IMAGE_LENGTH - 3] + "..."
+
+
+def _is_custom_image_target(target_image: str) -> bool:
+    value = (target_image or "").strip().lower()
+    if not value:
+        return False
+    if _parse_topology_target_ids(target_image) is not None:
+        return False
+    return not value.startswith(("minio://", "s3://", "minio:"))
+
+
+def _build_custom_image_topology(target_image: str, registry_ref: str | None) -> dict:
+    workload = {"name": "target", "image": target_image}
+    if registry_ref:
+        workload["registry"] = {"ref": registry_ref}
+    return {"workloads": [workload], "databaseSchemas": [], "externalMocks": []}
+
+
+def _upload_custom_image_artifact(
+    scan_id: str, target_image: str, topology: dict
+) -> str:
+    client = Minio(
+        MINIO_ENDPOINT,
+        access_key=MINIO_ACCESS_KEY,
+        secret_key=MINIO_SECRET_KEY,
+        secure=MINIO_SECURE,
+    )
+    try:
+        if not client.bucket_exists(MINIO_INGEST_BUCKET):
+            client.make_bucket(MINIO_INGEST_BUCKET)
+    except Exception as bucket_err:
+        logger.warning(
+            f"Failed to check/create bucket {MINIO_INGEST_BUCKET}: {bucket_err}"
+        )
+    key = f"custom-image-scans/{scan_id}.json"
+    data = json.dumps(
+        {"topology": topology, "target_image": target_image}, separators=(",", ":")
+    ).encode("utf-8")
+    client.put_object(
+        MINIO_INGEST_BUCKET,
+        key,
+        io.BytesIO(data),
+        length=len(data),
+        content_type="application/json",
+    )
+    return f"minio:{key}"
 
 
 class ScanService(scan_pb2_grpc.ScanServiceServicer):
@@ -105,11 +162,41 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         scan_id = str(uuid.uuid4())
         workflow_id = f"graph-pentest-workflow-{scan_id}"
 
-        persisted_target_image = normalize_persisted_target_image(request.target_image)
+        effective_target_image = request.target_image
+        if _is_custom_image_target(effective_target_image):
+            registry_ref = (
+                scan_id
+                if (request.HasField("registry") and request.registry.host)
+                else None
+            )
+            try:
+                if registry_ref:
+                    await asyncio.to_thread(
+                        store_registry_credential,
+                        scan_id,
+                        request.registry.host,
+                        request.registry.username,
+                        request.registry.password,
+                    )
+                effective_target_image = await asyncio.to_thread(
+                    _upload_custom_image_artifact,
+                    scan_id,
+                    request.target_image,
+                    _build_custom_image_topology(effective_target_image, registry_ref),
+                )
+            except Exception:
+                logger.exception("Failed to prepare custom image scan artifact")
+                await context.abort(
+                    grpc.StatusCode.INTERNAL, "Failed to prepare custom image scan"
+                )
+
+        persisted_target_image = normalize_persisted_target_image(
+            effective_target_image
+        )
 
         try:
             workload_count = await self._resolve_workload_count(
-                request.target_image, workspace_id
+                effective_target_image, workspace_id
             )
         except Exception:
             logger.exception("Failed to resolve workload count for scan cost")
@@ -164,7 +251,13 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         try:
             await self.temporal_client.start_workflow(
                 "GraphDrivenPentestWorkflow",
-                args=[scan_id, request.target_image, workspace_id, "", estimated_cost],
+                args=[
+                    scan_id,
+                    effective_target_image,
+                    workspace_id,
+                    "",
+                    estimated_cost,
+                ],
                 id=workflow_id,
                 task_queue=BRAIN_TASK_QUEUE,
             )

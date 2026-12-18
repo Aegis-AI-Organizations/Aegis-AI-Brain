@@ -3,6 +3,7 @@ import asyncio
 import aegis.v2.internal_auth_pb2 as internal_auth_pb2
 import aegis.v2.internal_auth_pb2_grpc as internal_auth_pb2_grpc
 from config.db import get_db_connection
+from services.registry_credentials import redeem_registry_credential
 from utils.token_utils import hash_token, is_valid_agent_token_format
 
 logger = logging.getLogger(__name__)
@@ -49,3 +50,14 @@ class InternalAuthService(internal_auth_pb2_grpc.InternalAuthServiceServicer):
             return internal_auth_pb2.VerifyTokenResponse(valid=False, tenant_id="")
 
         return internal_auth_pb2.VerifyTokenResponse(valid=True, tenant_id=workspace_id)
+
+    async def RedeemRegistryCredential(
+        self, request: internal_auth_pb2.RedeemRegistryCredentialRequest, context
+    ) -> internal_auth_pb2.RedeemRegistryCredentialResponse:
+        """gRPC handler for redeeming a short-lived registry credential by ref."""
+        credential = await asyncio.to_thread(redeem_registry_credential, request.ref)
+        if not credential:
+            return internal_auth_pb2.RedeemRegistryCredentialResponse(found=False)
+        return internal_auth_pb2.RedeemRegistryCredentialResponse(
+            found=True, **credential
+        )

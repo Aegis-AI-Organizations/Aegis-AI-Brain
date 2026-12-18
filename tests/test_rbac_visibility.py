@@ -2,18 +2,18 @@ import pytest
 from unittest.mock import MagicMock, patch
 import uuid
 
-from grpc_services.company import CompanyService
+from grpc_services.workspace import WorkspaceService
 from grpc_services.scans import ScanService
 import aegis.v2.company_pb2 as company_pb2
 import aegis.v2.scan_pb2 as scan_pb2
-from models.company import Company
+from models.workspace import Workspace
 from models.user import User
 from models.user import UserRole
 
 
 @pytest.fixture
 def company_service():
-    service = CompanyService(email_service=MagicMock())
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = MagicMock()
     return service
 
@@ -36,10 +36,10 @@ def mock_db(company_service):
 async def test_list_companies_owner_visibility(company_service, mock_db):
     owner_company_id = uuid.uuid4()
     owner_id = uuid.uuid4()
-    owner = User(id=owner_id, email="owner@test.com", company_id=owner_company_id)
+    owner = User(id=owner_id, email="owner@test.com", workspace_id=owner_company_id)
 
     # Mock company returned by DB
-    c1 = Company(id=owner_company_id, name="Owner Co", owner=owner, members=[])
+    c1 = Workspace(id=owner_company_id, name="Owner Co", owner=owner, members=[])
 
     # Mocking the query chain for list-companies
     mock_db.query.return_value.options.return_value.filter.return_value.all.return_value = [
@@ -50,7 +50,7 @@ async def test_list_companies_owner_visibility(company_service, mock_db):
         mock_get_id.return_value = {
             "user_id": str(owner_id),
             "role": "owner",
-            "company_id": str(owner_company_id),
+            "workspace_id": str(owner_company_id),
         }
 
         # x-action: list-companies
@@ -65,8 +65,8 @@ async def test_list_companies_owner_visibility(company_service, mock_db):
         assert len(response.companies) == 1
         assert response.companies[0].name == "Owner Co"
 
-        # Verify filter was called with the correct company_id
-        # The chain is db.query(Company).options(...).filter(Company.id == company_id)
+        # Verify filter was called with the correct workspace_id
+        # The chain is db.query(Workspace).options(...).filter(Workspace.id == workspace_id)
         mock_db.query.return_value.options.return_value.filter.assert_called_once()
         filter_args = mock_db.query.return_value.options.return_value.filter.call_args[
             0
@@ -85,7 +85,7 @@ async def test_list_users_owner_visibility(company_service, mock_db):
         id=uuid.uuid4(),
         name="User 1",
         email="u1@test.com",
-        company_id=owner_company_id,
+        workspace_id=owner_company_id,
         role="viewer",
     )
 
@@ -98,11 +98,11 @@ async def test_list_users_owner_visibility(company_service, mock_db):
         mock_get_id.return_value = {
             "user_id": str(owner_id),
             "role": "owner",
-            "company_id": str(owner_company_id),
+            "workspace_id": str(owner_company_id),
         }
 
         # x-action: list-users, x-company-id matches owner's
-        metadata = (("x-action", "list-users"), ("x-company-id", str(owner_company_id)))
+        metadata = (("x-action", "list-users"), ("x-workspace-id", str(owner_company_id)))
         request = company_pb2.ListCompaniesRequest()
         context = MagicMock()
         context.invocation_metadata.return_value = metadata
@@ -143,18 +143,18 @@ async def test_list_scans_superadmin_visibility(scan_service):
 
             assert len(response.scans) == 1
             assert response.scans[0].debug_bundle.startswith("s3://aegis-debug/")
-            # Verify called with None company_id for superadmin
+            # Verify called with None workspace_id for superadmin
             mock_db_list.assert_called_once_with(None)
 
 
 @pytest.mark.asyncio
 async def test_list_scans_restricted_visibility(scan_service):
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "operateur",
-            "company_id": company_id,
+            "workspace_id": workspace_id,
         }
 
         with patch.object(
@@ -165,5 +165,5 @@ async def test_list_scans_restricted_visibility(scan_service):
 
             await scan_service.ListScans(request, context)
 
-            # Verify called with company_id for restricted role
-            mock_db_list.assert_called_once_with(company_id)
+            # Verify called with workspace_id for restricted role
+            mock_db_list.assert_called_once_with(workspace_id)

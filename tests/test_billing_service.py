@@ -28,25 +28,25 @@ def mock_db(billing_service):
 
 @pytest.mark.asyncio
 async def test_get_balance_success(billing_service, mock_db):
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     mock_company = MagicMock()
-    mock_company.id = company_id
+    mock_company.id = workspace_id
     mock_company.token_balance = 500
     mock_db.query.return_value.filter.return_value.first.return_value = mock_company
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": "u1",
-            "company_id": company_id,
+            "workspace_id": workspace_id,
             "role": "owner",
         }
 
-        request = billing_pb2.GetBalanceRequest(company_id=company_id)
+        request = billing_pb2.GetBalanceRequest(workspace_id=workspace_id)
         context = MagicMock()
 
         response = await billing_service.GetBalance(request, context)
         assert response.balance == 500
-        assert response.company_id == company_id
+        assert response.workspace_id == workspace_id
 
 
 @pytest.mark.asyncio
@@ -57,11 +57,11 @@ async def test_get_balance_unauthorized_cross_tenant(billing_service, mock_db):
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": "u1",
-            "company_id": my_company_id,
+            "workspace_id": my_company_id,
             "role": "owner",
         }
 
-        request = billing_pb2.GetBalanceRequest(company_id=other_company_id)
+        request = billing_pb2.GetBalanceRequest(workspace_id=other_company_id)
         context = MagicMock()
 
         await billing_service.GetBalance(request, context)
@@ -84,13 +84,13 @@ async def test_tenant_cannot_read_other_workspace_billing(
         "grpc_services.utils.get_identity",
         return_value={
             "user_id": "u1",
-            "company_id": "workspace-a",
+            "workspace_id": "workspace-a",
             "role": role,
         },
     ):
         context = MagicMock()
         await getattr(billing_service, method)(
-            request_type(company_id="workspace-b"), context
+            request_type(workspace_id="workspace-b"), context
         )
         context.set_code.assert_called_once_with(grpc.StatusCode.PERMISSION_DENIED)
         billing_service._session_factory.assert_not_called()
@@ -98,10 +98,10 @@ async def test_tenant_cannot_read_other_workspace_billing(
 
 @pytest.mark.asyncio
 async def test_get_ledger_success(billing_service, mock_db):
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     mock_entry = MagicMock()
     mock_entry.id = uuid.uuid4()
-    mock_entry.company_id = company_id
+    mock_entry.workspace_id = workspace_id
     mock_entry.amount = -50
     mock_entry.reason = "Scan cost"
     mock_entry.scan_id = uuid.uuid4()
@@ -118,12 +118,12 @@ async def test_get_ledger_success(billing_service, mock_db):
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": "u1",
-            "company_id": company_id,
+            "workspace_id": workspace_id,
             "role": "owner",
         }
 
         request = billing_pb2.GetLedgerRequest(
-            company_id=company_id, limit=10, offset=0
+            workspace_id=workspace_id, limit=10, offset=0
         )
         context = MagicMock()
 
@@ -135,25 +135,25 @@ async def test_get_ledger_success(billing_service, mock_db):
 
 
 def test_can_adjust_tokens_allows_own_scan_consumption():
-    identity = {"user_id": "u1", "company_id": "company-1", "role": "owner"}
+    identity = {"user_id": "u1", "workspace_id": "company-1", "role": "owner"}
 
     assert can_adjust_tokens(identity, "company-1", -35)
 
 
 def test_can_adjust_tokens_rejects_cross_tenant_consumption():
-    identity = {"user_id": "u1", "company_id": "company-1", "role": "owner"}
+    identity = {"user_id": "u1", "workspace_id": "company-1", "role": "owner"}
 
     assert not can_adjust_tokens(identity, "company-2", -35)
 
 
 def test_can_adjust_tokens_rejects_client_credit_adjustment():
-    identity = {"user_id": "u1", "company_id": "company-1", "role": "owner"}
+    identity = {"user_id": "u1", "workspace_id": "company-1", "role": "owner"}
 
     assert not can_adjust_tokens(identity, "company-1", 35)
 
 
 def test_can_adjust_tokens_allows_billing_roles():
-    identity = {"user_id": "u1", "company_id": "company-1", "role": "superadmin"}
+    identity = {"user_id": "u1", "workspace_id": "company-1", "role": "superadmin"}
 
     assert can_adjust_tokens(identity, "company-2", 35)
 
@@ -165,15 +165,15 @@ def test_normalize_ledger_reason_limits_database_length():
 
 
 def test_adjust_tokens_persists_scan_id_on_ledger_entry(billing_service, mock_db):
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     scan_id = str(uuid.uuid4())
     mock_company = MagicMock()
-    mock_company.id = company_id
+    mock_company.id = workspace_id
     mock_company.token_balance = 100
     mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = mock_company
 
     balance, error = billing_service._adjust_tokens_db_sync(
-        company_id, -5, "SCAN_START", scan_id
+        workspace_id, -5, "SCAN_START", scan_id
     )
 
     assert error is None
@@ -185,10 +185,10 @@ def test_adjust_tokens_persists_scan_id_on_ledger_entry(billing_service, mock_db
 def test_adjust_tokens_duplicate_scan_id_reason_is_idempotent(billing_service, mock_db):
     from sqlalchemy.exc import IntegrityError
 
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     scan_id = str(uuid.uuid4())
     mock_company = MagicMock()
-    mock_company.id = company_id
+    mock_company.id = workspace_id
     mock_company.token_balance = 100
     mock_fresh_company = MagicMock()
     mock_fresh_company.token_balance = 105
@@ -207,7 +207,7 @@ def test_adjust_tokens_duplicate_scan_id_reason_is_idempotent(billing_service, m
     )
 
     balance, error = billing_service._adjust_tokens_db_sync(
-        company_id, 5, "SCAN_FAILURE_REFUND", scan_id
+        workspace_id, 5, "SCAN_FAILURE_REFUND", scan_id
     )
 
     assert error is None
@@ -220,20 +220,20 @@ def test_adjust_tokens_unrelated_integrity_error_is_not_swallowed(
 ):
     from sqlalchemy.exc import IntegrityError
 
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     scan_id = str(uuid.uuid4())
     mock_company = MagicMock()
-    mock_company.id = company_id
+    mock_company.id = workspace_id
     mock_company.token_balance = 100
     mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = mock_company
     mock_db.commit.side_effect = IntegrityError(
         "",
         {},
-        Exception('null value in column "company_id" violates not-null constraint'),
+        Exception('null value in column "workspace_id" violates not-null constraint'),
     )
 
     balance, error = billing_service._adjust_tokens_db_sync(
-        company_id, 5, "SCAN_FAILURE_REFUND", scan_id
+        workspace_id, 5, "SCAN_FAILURE_REFUND", scan_id
     )
 
     assert balance is None

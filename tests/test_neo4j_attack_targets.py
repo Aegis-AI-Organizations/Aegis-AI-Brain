@@ -97,7 +97,7 @@ def test_identify_attack_targets_uses_valid_shortest_path_relationship_syntax():
     assert targets == []
     assert "[:ROUTE_FROM|ROUTE_TO*..8]" in captured["cypher"]
     assert "[:ROUTE_FROM|:ROUTE_TO*..8]" not in captured["cypher"]
-    assert captured["parameters"]["company_id"] == "company-1"
+    assert captured["parameters"]["workspace_id"] == "company-1"
     assert captured["parameters"]["agent_id"] == "agent-1"
 
 

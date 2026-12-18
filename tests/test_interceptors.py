@@ -20,7 +20,7 @@ async def test_auth_interceptor_valid_token():
 
     interceptor = AuthInterceptor()
     token = jwt.encode(
-        {"sub": "test-user", "company_id": "test-company", "role": "admin"},
+        {"sub": "test-user", "workspace_id": "test-company", "role": "admin"},
         JWT_SECRET,
         algorithm="HS256",
     )
@@ -33,7 +33,7 @@ async def test_auth_interceptor_valid_token():
         "_resolve_identity",
         return_value={
             "user_id": "test-user",
-            "company_id": "test-company",
+            "workspace_id": "test-company",
             "role": "admin",
         },
     ):
@@ -45,7 +45,7 @@ async def test_auth_interceptor_valid_token():
     identity = verified_identity.get()
     assert identity is not None
     assert identity["user_id"] == "test-user"
-    assert identity["company_id"] == "test-company"
+    assert identity["workspace_id"] == "test-company"
 
 
 @pytest.mark.asyncio

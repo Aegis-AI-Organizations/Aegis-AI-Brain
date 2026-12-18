@@ -8,7 +8,7 @@ import uuid
 from grpc_services.auth import AuthService
 import aegis.v2.auth_pb2 as auth_pb2
 import models.agent  # noqa: F401 - registers SQLAlchemy relationship targets.
-from models.company import Company
+from models.workspace import Workspace
 from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserActivationStatus, UserRole
 from models.refresh_token import RefreshToken
@@ -202,11 +202,11 @@ async def test_logout_exception(auth_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_setup_password_success(auth_service, mock_db):
-    company = Company(id=uuid.uuid4(), name="Acme Corp")
+    company = Workspace(id=uuid.uuid4(), name="Acme Corp")
     user = User(
         id=uuid.uuid4(),
-        company=company,
-        company_id=company.id,
+        workspace=company,
+        workspace_id=company.id,
         email="owner@example.com",
         password_hash=hash_password("placeholder"),
         role=UserRole.owner,
@@ -221,7 +221,7 @@ async def test_setup_password_success(auth_service, mock_db):
     mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = invitation
     mock_db.query.return_value.filter.return_value.all.return_value = [
         WorkspaceMembership(
-            user_id=user.id, company_id=company.id, role=UserRole.owner, company=company
+            user_id=user.id, workspace_id=company.id, role=UserRole.owner, workspace=company
         )
     ]
 
@@ -251,11 +251,11 @@ async def test_setup_password_success(auth_service, mock_db):
 async def test_setup_password_collaborator_does_not_return_agent_token(
     auth_service, mock_db
 ):
-    company = Company(id=uuid.uuid4(), name="Acme Corp")
+    company = Workspace(id=uuid.uuid4(), name="Acme Corp")
     user = User(
         id=uuid.uuid4(),
-        company=company,
-        company_id=company.id,
+        workspace=company,
+        workspace_id=company.id,
         email="viewer@example.com",
         password_hash=hash_password("placeholder"),
         role=UserRole.viewer,
@@ -271,9 +271,9 @@ async def test_setup_password_collaborator_does_not_return_agent_token(
     mock_db.query.return_value.filter.return_value.all.return_value = [
         WorkspaceMembership(
             user_id=user.id,
-            company_id=company.id,
+            workspace_id=company.id,
             role=UserRole.viewer,
-            company=company,
+            workspace=company,
         )
     ]
 
@@ -344,11 +344,11 @@ async def test_setup_password_used_token(auth_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_setup_password_non_pending_user(auth_service, mock_db):
-    company = Company(id=uuid.uuid4(), name="Acme Corp")
+    company = Workspace(id=uuid.uuid4(), name="Acme Corp")
     user = User(
         id=uuid.uuid4(),
-        company=company,
-        company_id=company.id,
+        workspace=company,
+        workspace_id=company.id,
         email="owner@example.com",
         password_hash=hash_password("existing"),
         role=UserRole.owner,

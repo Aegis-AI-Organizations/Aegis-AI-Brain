@@ -3,7 +3,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from models import (
     Base,
-    Company,
+    Workspace,
     User,
     UserActivationStatus,
     UserRole,
@@ -28,11 +28,11 @@ def db_session():
 
 
 def test_company_creation(db_session: Session):
-    """Tests the Company model creation and its basic fields."""
+    """Tests the Workspace model creation and its basic fields."""
     name = "Test Corporation"
     logo = "https://example.com/logo.png"
 
-    company = Company(name=name, logo_url=logo)
+    company = Workspace(name=name, logo_url=logo)
     db_session.add(company)
     db_session.commit()
 
@@ -67,17 +67,17 @@ def test_company_user_relationships(db_session: Session):
     db_session.add(owner)
     db_session.commit()
 
-    company = Company(name="Linked Corp", owner_id=owner.id)
+    company = Workspace(name="Linked Corp", owner_id=owner.id)
     db_session.add(company)
     db_session.commit()
 
-    owner.company_id = company.id
+    owner.workspace_id = company.id
 
     member = User(
         email="member@test.com",
         password_hash="hash",
         role=UserRole.viewer,
-        company_id=company.id,
+        workspace_id=company.id,
     )
     db_session.add(member)
 
@@ -87,7 +87,7 @@ def test_company_user_relationships(db_session: Session):
     db_session.refresh(owner)
 
     assert company.owner_id == owner.id
-    assert owner.owned_company == [company]
+    assert owner.owned_workspace == [company]
 
     assert len(company.members) == 2
     assert owner in company.members

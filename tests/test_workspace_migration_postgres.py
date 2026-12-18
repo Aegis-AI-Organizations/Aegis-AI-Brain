@@ -50,7 +50,7 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
                 ),
                 {"id": ownerless},
             )
-            for user_id, email, company_id, role, status in (
+            for user_id, email, workspace_id, role, status in (
                 (owner, "owner@example.com", None, "viewer", "active"),
                 (member, "member@example.com", company, "operateur", "active"),
                 (unassigned, "solo@example.com", None, "viewer", "active"),
@@ -58,13 +58,13 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
             ):
                 connection.execute(
                     sa.text(
-                        "INSERT INTO users(id,email,password_hash,company_id,role,activation_status) "
-                        "VALUES (:id,:email,'hash',:company_id,:role,:status)"
+                        "INSERT INTO users(id,email,password_hash,workspace_id,role,activation_status) "
+                        "VALUES (:id,:email,'hash',:workspace_id,:role,:status)"
                     ),
                     dict(
                         id=user_id,
                         email=email,
-                        company_id=company_id,
+                        workspace_id=workspace_id,
                         role=role,
                         status=status,
                     ),
@@ -81,12 +81,12 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
                 {"id": scan},
             )
             connection.execute(
-                sa.text("INSERT INTO agents(id, company_id) VALUES (:id,:company)"),
+                sa.text("INSERT INTO agents(id, workspace_id) VALUES (:id,:company)"),
                 dict(id=agent, company=company),
             )
             connection.execute(
                 sa.text(
-                    "INSERT INTO token_ledger(id, company_id, amount, reason, scan_id) "
+                    "INSERT INTO token_ledger(id, workspace_id, amount, reason, scan_id) "
                     "VALUES (:id,:company,37,'legacy',:scan)"
                 ),
                 dict(id=ledger, company=company, scan=scan),
@@ -95,7 +95,7 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
         with engine.begin() as connection:
             memberships = connection.execute(
                 sa.text(
-                    "SELECT user_id, company_id, role FROM workspace_memberships "
+                    "SELECT user_id, workspace_id, role FROM workspace_memberships "
                     "ORDER BY user_id"
                 )
             ).all()
@@ -127,12 +127,12 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
             )
             assert (
                 connection.execute(
-                    sa.text("SELECT company_id FROM agents WHERE id=:id"), {"id": agent}
+                    sa.text("SELECT workspace_id FROM agents WHERE id=:id"), {"id": agent}
                 ).scalar_one()
                 == company
             )
             assert connection.execute(
-                sa.text("SELECT company_id, scan_id FROM token_ledger WHERE id=:id"),
+                sa.text("SELECT workspace_id, scan_id FROM token_ledger WHERE id=:id"),
                 {"id": ledger},
             ).one() == (company, scan)
             before_retry = (
@@ -178,7 +178,7 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
                 sa.text("DELETE FROM companies WHERE id=:id"), {"id": solo[0][1]}
             )
             connection.execute(
-                sa.text("UPDATE users SET company_id=:company WHERE id=:owner"),
+                sa.text("UPDATE users SET workspace_id=:company WHERE id=:owner"),
                 dict(company=company, owner=owner),
             )
         with pytest.raises(RuntimeError, match="Cannot downgrade"):
@@ -191,7 +191,7 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
             invitation = uuid4()
             connection.execute(
                 sa.text(
-                    "INSERT INTO workspace_invitations(id, company_id, email, role, token_hash, expires_at, invited_by) "
+                    "INSERT INTO workspace_invitations(id, workspace_id, email, role, token_hash, expires_at, invited_by) "
                     "VALUES (:id, :company, 'invite@example.com', 'viewer', 'hash', now() + interval '1 day', :owner)"
                 ),
                 dict(id=invitation, company=company, owner=owner),

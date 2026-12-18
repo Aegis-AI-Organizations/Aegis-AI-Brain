@@ -28,9 +28,9 @@ async def mock_update_scan_status(scan_id: str, new_status: str) -> str:
 
 
 @activity.defn(name="refund_scan_tokens")
-async def mock_refund_scan_tokens(scan_id: str, company_id: str, amount: int) -> str:
-    REFUND_CALLS.append((scan_id, company_id, amount))
-    return f"Refunded {amount} tokens to company {company_id} for scan {scan_id}"
+async def mock_refund_scan_tokens(scan_id: str, workspace_id: str, amount: int) -> str:
+    REFUND_CALLS.append((scan_id, workspace_id, amount))
+    return f"Refunded {amount} tokens to company {workspace_id} for scan {scan_id}"
 
 
 @activity.defn(name="update_scan_status")
@@ -125,7 +125,7 @@ async def mock_run_pentest(target_ip: str, port: int) -> dict:
 
 @activity.defn(name="identify_attack_targets")
 async def mock_identify_attack_targets(
-    company_id: str,
+    workspace_id: str,
     agent_id: str | None = None,
     target_ids: list[str] | None = None,
 ):
@@ -159,7 +159,7 @@ async def mock_identify_attack_targets(
 
 @activity.defn(name="identify_attack_targets")
 async def mock_identify_attack_targets_with_external_url(
-    company_id: str,
+    workspace_id: str,
     agent_id: str | None = None,
     target_ids: list[str] | None = None,
 ):
@@ -180,7 +180,7 @@ async def mock_identify_attack_targets_with_external_url(
 
 @activity.defn(name="build_sandbox_topology")
 async def mock_build_sandbox_topology(
-    company_id: str, target_ids: list[str] | None = None
+    workspace_id: str, target_ids: list[str] | None = None
 ):
     return {
         "containers": [
@@ -698,16 +698,16 @@ async def test_graph_driven_workflow_refunds_tokens_on_failure(
                     activities=[mock_run_targeted_pentest],
                 ):
                     scan_id = str(uuid.uuid4())
-                    company_id = "company-refund"
+                    workspace_id = "company-refund"
                     with pytest.raises(WorkflowFailureError):
                         await env.client.execute_workflow(
                             GraphDrivenPentestWorkflow.run,
-                            args=[scan_id, "nginx:latest", company_id, "", 15],
+                            args=[scan_id, "nginx:latest", workspace_id, "", 15],
                             id=f"test-graph-pentest-refund-on-failure-{scan_id}",
                             task_queue="TEST_QUEUE_GRAPH_REFUND_ON_FAILURE",
                         )
 
-    assert REFUND_CALLS == [(scan_id, company_id, 15)]
+    assert REFUND_CALLS == [(scan_id, workspace_id, 15)]
 
 
 @pytest.mark.asyncio
@@ -802,16 +802,16 @@ async def test_graph_driven_workflow_still_refunds_when_status_update_fails(
                     activities=[mock_run_targeted_pentest],
                 ):
                     scan_id = str(uuid.uuid4())
-                    company_id = "company-refund-despite-status-failure"
+                    workspace_id = "company-refund-despite-status-failure"
                     with pytest.raises(WorkflowFailureError) as exc_info:
                         await env.client.execute_workflow(
                             GraphDrivenPentestWorkflow.run,
-                            args=[scan_id, "nginx:latest", company_id, "", 15],
+                            args=[scan_id, "nginx:latest", workspace_id, "", 15],
                             id=f"test-graph-pentest-refund-despite-status-failure-{scan_id}",
                             task_queue="TEST_QUEUE_GRAPH_REFUND_DESPITE_STATUS_FAILURE",
                         )
 
-    assert REFUND_CALLS == [(scan_id, company_id, 15)]
+    assert REFUND_CALLS == [(scan_id, workspace_id, 15)]
     cause = exc_info.value.cause
     assert isinstance(cause, ApplicationError)
     assert cause.type == "CrewAIRequiredError"
@@ -1231,7 +1231,7 @@ async def test_build_sandbox_request_sets_jvm_resource_profile_for_cve_2017_5638
     sandbox_request = await workflow_instance._build_sandbox_request(
         scan_id="scan-1",
         target_image="aegis-cve-2017-5638:latest",
-        company_id="company-1",
+        workspace_id="company-1",
         selected_target_ids=None,
         attack_targets=[],
     )
@@ -1246,7 +1246,7 @@ async def test_build_sandbox_request_omits_resource_profile_for_other_targets():
     sandbox_request = await workflow_instance._build_sandbox_request(
         scan_id="scan-1",
         target_image="docker-vuln-sqli:latest",
-        company_id="company-1",
+        workspace_id="company-1",
         selected_target_ids=None,
         attack_targets=[],
     )

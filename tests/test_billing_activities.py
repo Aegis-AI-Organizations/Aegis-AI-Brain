@@ -10,12 +10,12 @@ from activities.billing_activities import refund_scan_tokens
 @patch("activities.billing_activities.BillingService._adjust_tokens_db_sync")
 async def test_refund_scan_tokens_calls_adjust_with_positive_amount(mock_adjust):
     mock_adjust.return_value = (100, None)
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     scan_id = str(uuid.uuid4())
 
-    result = await refund_scan_tokens(scan_id, company_id, 5)
+    result = await refund_scan_tokens(scan_id, workspace_id, 5)
 
-    mock_adjust.assert_called_once_with(company_id, 5, "SCAN_FAILURE_REFUND", scan_id)
+    mock_adjust.assert_called_once_with(workspace_id, 5, "SCAN_FAILURE_REFUND", scan_id)
     assert "Refunded" in result
 
 

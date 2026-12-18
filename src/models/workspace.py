@@ -14,10 +14,10 @@ if TYPE_CHECKING:
     from models.workspace_membership import WorkspaceMembership
 
 
-class Company(Base):
-    """Company model mapped to the 'companies' table."""
+class Workspace(Base):
+    """Workspace model mapped to the 'workspaces' table."""
 
-    __tablename__ = "companies"
+    __tablename__ = "workspaces"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -33,7 +33,7 @@ class Company(Base):
             "users.id",
             ondelete="SET NULL",
             use_alter=True,
-            name="fk_companies_owner_id_users",
+            name="fk_workspaces_owner",
         ),
         nullable=True,
     )
@@ -50,19 +50,21 @@ class Company(Base):
     )
 
     owner: Mapped[Optional[User]] = relationship(
-        "User", foreign_keys=[owner_id], back_populates="owned_company"
+        "User", foreign_keys=[owner_id], back_populates="owned_workspace"
     )
 
     members: Mapped[List[User]] = relationship(
-        "User", primaryjoin="Company.id == User.company_id", back_populates="company"
+        "User",
+        primaryjoin="Workspace.id == User.workspace_id",
+        back_populates="workspace",
     )
     memberships: Mapped[List[WorkspaceMembership]] = relationship(
-        "WorkspaceMembership", back_populates="company", cascade="all, delete-orphan"
+        "WorkspaceMembership", back_populates="workspace", cascade="all, delete-orphan"
     )
 
     agents: Mapped[List[Agent]] = relationship(
-        "Agent", back_populates="company", cascade="all, delete-orphan"
+        "Agent", back_populates="workspace", cascade="all, delete-orphan"
     )
 
     def __repr__(self) -> str:
-        return f"<Company(name={self.name!r}, is_active={self.is_active})>"
+        return f"<Workspace(name={self.name!r}, is_active={self.is_active})>"

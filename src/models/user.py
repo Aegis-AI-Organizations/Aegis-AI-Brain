@@ -10,7 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from models.base import Base
 
 if TYPE_CHECKING:
-    from models.company import Company
+    from models.workspace import Workspace
     from models.onboarding_invitation import OnboardingInvitation
     from models.refresh_token import RefreshToken
     from models.workspace_membership import WorkspaceMembership
@@ -44,8 +44,8 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    company_id: Mapped[Optional[UUID]] = mapped_column(
-        ForeignKey("companies.id", ondelete="SET NULL"), nullable=True
+    workspace_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True
     )
     name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     avatar_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -70,12 +70,12 @@ class User(Base):
         default=lambda: datetime.now(timezone.utc),
     )
 
-    company: Mapped[Optional[Company]] = relationship(
-        "Company", foreign_keys=[company_id], back_populates="members"
+    workspace: Mapped[Optional[Workspace]] = relationship(
+        "Workspace", foreign_keys=[workspace_id], back_populates="members"
     )
-    owned_company: Mapped[List[Company]] = relationship(
-        "Company",
-        primaryjoin="User.id == Company.owner_id",
+    owned_workspace: Mapped[List[Workspace]] = relationship(
+        "Workspace",
+        primaryjoin="User.id == Workspace.owner_id",
         back_populates="owner",
     )
     workspace_memberships: Mapped[List[WorkspaceMembership]] = relationship(

@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 import aegis.v2.billing_pb2 as billing_pb2
 import aegis.v2.billing_pb2_grpc as billing_pb2_grpc
 from config.db import get_session_factory
-from models.company import Company
+from models.workspace import Workspace
 from models.token_ledger import TokenLedger
 from grpc_services.utils import with_identity
 
@@ -32,9 +32,9 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
             self._session_factory = get_session_factory()
         return self._session_factory
 
-    def _get_balance_db_sync(self, company_id: str):
+    def _get_balance_db_sync(self, workspace_id: str):
         with self.session_factory() as db:
-            company = db.query(Company).filter(Company.id == company_id).first()
+            company = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not company:
                 return None
             return company.token_balance
@@ -45,23 +45,27 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
     ) -> billing_pb2.GetBalanceResponse:
         # RBAC: Owners/Viewers can only see their own balance, admins can see any
         if identity["role"] not in ["superadmin", "admin", "commercial"]:
-            if str(identity.get("company_id")) != request.company_id:
+            if str(identity.get("workspace_id")) != request.workspace_id:
                 context.set_code(grpc.StatusCode.PERMISSION_DENIED)
                 return billing_pb2.GetBalanceResponse()
 
-        balance = await asyncio.to_thread(self._get_balance_db_sync, request.company_id)
+        balance = await asyncio.to_thread(
+            self._get_balance_db_sync, request.workspace_id
+        )
         if balance is None:
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details("Company not found")
             return billing_pb2.GetBalanceResponse()
 
         return billing_pb2.GetBalanceResponse(
-            company_id=request.company_id, balance=balance
+            workspace_id=request.workspace_id, balance=balance
         )
 
-    def _get_ledger_db_sync(self, company_id: str, limit: int, offset: int):
+    def _get_ledger_db_sync(self, workspace_id: str, limit: int, offset: int):
         with self.session_factory() as db:
-            query = db.query(TokenLedger).filter(TokenLedger.company_id == company_id)
+            query = db.query(TokenLedger).filter(
+                TokenLedger.workspace_id == workspace_id
+            )
             total = query.count()
             entries = (
                 query.order_by(TokenLedger.created_at.desc())
@@ -77,7 +81,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
     ) -> billing_pb2.GetLedgerResponse:
         # RBAC: Owners/Viewers can only see their own ledger, admins can see any
         if identity["role"] not in ["superadmin", "admin", "commercial"]:
-            if str(identity.get("company_id")) != request.company_id:
+            if str(identity.get("workspace_id")) != request.workspace_id:
                 context.set_code(grpc.StatusCode.PERMISSION_DENIED)
                 return billing_pb2.GetLedgerResponse()
 
@@ -85,14 +89,14 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
         offset = request.offset if request.offset >= 0 else 0
 
         entries, total = await asyncio.to_thread(
-            self._get_ledger_db_sync, request.company_id, limit, offset
+            self._get_ledger_db_sync, request.workspace_id, limit, offset
         )
 
         proto_entries = []
         for e in entries:
             entry = billing_pb2.LedgerEntry(
                 id=str(e.id),
-                company_id=str(e.company_id),
+                workspace_id=str(e.workspace_id),
                 amount=e.amount,
                 reason=e.reason,
                 scan_id=str(e.scan_id) if e.scan_id else "",
@@ -104,14 +108,14 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
         return billing_pb2.GetLedgerResponse(entries=proto_entries, total=total)
 
     def _adjust_tokens_db_sync(
-        self, company_id: str, amount: int, reason: str, scan_id: str | None = None
+        self, workspace_id: str, amount: int, reason: str, scan_id: str | None = None
     ):
         with self.session_factory() as db:
             try:
                 # Use FOR UPDATE to prevent race conditions on balance
                 company = (
-                    db.query(Company)
-                    .filter(Company.id == company_id)
+                    db.query(Workspace)
+                    .filter(Workspace.id == workspace_id)
                     .with_for_update()
                     .first()
                 )
@@ -126,7 +130,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
                 company.token_balance += amount
 
                 ledger_entry = TokenLedger(
-                    company_id=company.id,
+                    workspace_id=company.id,
                     amount=amount,
                     reason=normalize_ledger_reason(reason),
                     scan_id=scan_id,
@@ -147,7 +151,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
                     # balance as it stands after the earlier, successful attempt.
                     db.rollback()
                     fresh_company = (
-                        db.query(Company).filter(Company.id == company_id).first()
+                        db.query(Workspace).filter(Workspace.id == workspace_id).first()
                     )
                     return fresh_company.token_balance, None
 
@@ -161,13 +165,13 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
     async def AdjustTokens(
         self, request: billing_pb2.AdjustTokensRequest, context, identity
     ) -> billing_pb2.AdjustTokensResponse:
-        if not can_adjust_tokens(identity, request.company_id, request.amount):
+        if not can_adjust_tokens(identity, request.workspace_id, request.amount):
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
             return billing_pb2.AdjustTokensResponse()
 
         balance, error = await asyncio.to_thread(
             self._adjust_tokens_db_sync,
-            request.company_id,
+            request.workspace_id,
             request.amount,
             request.reason,
         )
@@ -183,7 +187,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
             return billing_pb2.AdjustTokensResponse()
 
         return billing_pb2.AdjustTokensResponse(
-            company_id=request.company_id, balance=balance
+            workspace_id=request.workspace_id, balance=balance
         )
 
     @with_identity(verified_only=True)
@@ -192,7 +196,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
     ) -> billing_pb2.PreFlightCheckResponse:
         if (
             identity["role"] not in ["superadmin", "admin", "commercial"]
-            and str(identity.get("company_id")) != request.company_id
+            and str(identity.get("workspace_id")) != request.workspace_id
         ):
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
             return billing_pb2.PreFlightCheckResponse()
@@ -205,7 +209,9 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
         )
 
         # 2. Get current balance
-        balance = await asyncio.to_thread(self._get_balance_db_sync, request.company_id)
+        balance = await asyncio.to_thread(
+            self._get_balance_db_sync, request.workspace_id
+        )
         if balance is None:
             context.set_code(grpc.StatusCode.NOT_FOUND)
             return billing_pb2.PreFlightCheckResponse()
@@ -215,7 +221,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
             current_balance=balance,
         )
 
-    def _get_usage_stats_db_sync(self, company_id: str, days: int):
+    def _get_usage_stats_db_sync(self, workspace_id: str, days: int):
         from sqlalchemy import func, cast, Date
         from datetime import datetime, timedelta, timezone
 
@@ -229,7 +235,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
                     cast(TokenLedger.created_at, Date).label("day"),
                     func.abs(func.sum(TokenLedger.amount)).label("total"),
                 )
-                .filter(TokenLedger.company_id == company_id)
+                .filter(TokenLedger.workspace_id == workspace_id)
                 .filter(TokenLedger.created_at >= since)
                 .filter(TokenLedger.amount < 0)
                 .group_by(cast(TokenLedger.created_at, Date))
@@ -251,7 +257,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
     ) -> billing_pb2.GetUsageStatsResponse:
         if (
             identity["role"] not in ["superadmin", "admin", "commercial"]
-            and str(identity.get("company_id")) != request.company_id
+            and str(identity.get("workspace_id")) != request.workspace_id
         ):
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
             return billing_pb2.GetUsageStatsResponse()
@@ -259,7 +265,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
         days = request.days if request.days > 0 else 30
 
         usage_days, total_period = await asyncio.to_thread(
-            self._get_usage_stats_db_sync, request.company_id, days
+            self._get_usage_stats_db_sync, request.workspace_id, days
         )
 
         return billing_pb2.GetUsageStatsResponse(
@@ -267,7 +273,7 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
         )
 
 
-def can_adjust_tokens(identity, company_id: str, amount: int) -> bool:
+def can_adjust_tokens(identity, workspace_id: str, amount: int) -> bool:
     role = identity.get("role")
     if role in TOKEN_ADJUSTMENT_ROLES:
         return True
@@ -275,7 +281,7 @@ def can_adjust_tokens(identity, company_id: str, amount: int) -> bool:
     if amount >= 0 or role not in TOKEN_CONSUMPTION_ROLES:
         return False
 
-    return str(identity.get("company_id") or "") == company_id
+    return str(identity.get("workspace_id") or "") == workspace_id
 
 
 def normalize_ledger_reason(reason: str) -> str:

@@ -9,11 +9,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from aegis.v2 import company_pb2
-from grpc_services.company import CompanyService
+from grpc_services.workspace import WorkspaceService
 from grpc_services.utils import verified_identity
 from models import (
     Base,
-    Company,
+    Workspace,
     User,
     UserRole,
     WorkspaceInvitation,
@@ -44,24 +44,24 @@ async def test_create_list_and_convert_workspaces_without_credit(workspace_db):
         )
         db.add(owner)
         db.flush()
-        original = Company(
+        original = Workspace(
             name="Original", owner_id=owner.id, visibility="private", token_balance=100
         )
         db.add(original)
         db.flush()
         db.add(
             WorkspaceMembership(
-                user_id=owner.id, company_id=original.id, role=UserRole.owner
+                user_id=owner.id, workspace_id=original.id, role=UserRole.owner
             )
         )
-        owner.company_id = original.id
+        owner.workspace_id = original.id
         db.commit()
         owner_id, original_id = str(owner.id), str(original.id)
 
-    service = CompanyService(email_service=MagicMock())
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = workspace_db
     identity = verified_identity.set(
-        {"user_id": owner_id, "company_id": original_id, "role": "owner"}
+        {"user_id": owner_id, "workspace_id": original_id, "role": "owner"}
     )
     try:
         context = MagicMock()
@@ -90,8 +90,8 @@ async def test_create_list_and_convert_workspaces_without_credit(workspace_db):
     finally:
         verified_identity.reset(identity)
     with Session(workspace_db.kw["bind"]) as db:
-        assert db.get(Company, uuid.UUID(created.workspace.id)).token_balance == 0
-        assert db.get(Company, uuid.UUID(original_id)).token_balance == 100
+        assert db.get(Workspace, uuid.UUID(created.workspace.id)).token_balance == 0
+        assert db.get(Workspace, uuid.UUID(original_id)).token_balance == 100
         assert len(db.scalars(select(WorkspaceMembership)).all()) == 2
 
 
@@ -104,25 +104,25 @@ async def test_shared_to_private_rejects_other_members(workspace_db):
         guest = User(email="guest@example.com", password_hash="hash")
         db.add_all([owner, guest])
         db.flush()
-        company = Company(name="Team", owner_id=owner.id, visibility="shared")
+        company = Workspace(name="Team", owner_id=owner.id, visibility="shared")
         db.add(company)
         db.flush()
         db.add_all(
             [
                 WorkspaceMembership(
-                    user_id=owner.id, company_id=company.id, role=UserRole.owner
+                    user_id=owner.id, workspace_id=company.id, role=UserRole.owner
                 ),
                 WorkspaceMembership(
-                    user_id=guest.id, company_id=company.id, role=UserRole.viewer
+                    user_id=guest.id, workspace_id=company.id, role=UserRole.viewer
                 ),
             ]
         )
         db.commit()
-        owner_id, company_id = str(owner.id), str(company.id)
-    service = CompanyService(email_service=MagicMock())
+        owner_id, workspace_id = str(owner.id), str(company.id)
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = workspace_db
     identity = verified_identity.set(
-        {"user_id": owner_id, "company_id": company_id, "role": "owner"}
+        {"user_id": owner_id, "workspace_id": workspace_id, "role": "owner"}
     )
     try:
         context = MagicMock()
@@ -134,7 +134,7 @@ async def test_shared_to_private_rejects_other_members(workspace_db):
     finally:
         verified_identity.reset(identity)
     with Session(workspace_db.kw["bind"]) as db:
-        assert db.get(Company, uuid.UUID(company_id)).visibility == "shared"
+        assert db.get(Workspace, uuid.UUID(workspace_id)).visibility == "shared"
 
 
 @pytest.mark.asyncio
@@ -146,21 +146,21 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
         guest = User(email="guest@example.com", password_hash="hash")
         db.add_all([owner, guest])
         db.flush()
-        company = Company(name="Team", owner_id=owner.id, visibility="private")
+        company = Workspace(name="Team", owner_id=owner.id, visibility="private")
         db.add(company)
         db.flush()
         db.add(
             WorkspaceMembership(
-                user_id=owner.id, company_id=company.id, role=UserRole.owner
+                user_id=owner.id, workspace_id=company.id, role=UserRole.owner
             )
         )
         db.commit()
-        owner_id, guest_id, company_id = str(owner.id), str(guest.id), str(company.id)
+        owner_id, guest_id, workspace_id = str(owner.id), str(guest.id), str(company.id)
 
-    service = CompanyService(email_service=MagicMock())
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = workspace_db
     owner_identity = verified_identity.set(
-        {"user_id": owner_id, "company_id": company_id, "role": "owner"}
+        {"user_id": owner_id, "workspace_id": workspace_id, "role": "owner"}
     )
     try:
         context = MagicMock()
@@ -190,7 +190,7 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
         assert invitation.email == "guest@example.com"
 
     wrong_identity = verified_identity.set(
-        {"user_id": owner_id, "company_id": company_id, "role": "owner"}
+        {"user_id": owner_id, "workspace_id": workspace_id, "role": "owner"}
     )
     try:
         context = MagicMock()
@@ -205,7 +205,7 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
         verified_identity.reset(wrong_identity)
 
     guest_identity = verified_identity.set(
-        {"user_id": guest_id, "company_id": "", "role": "viewer"}
+        {"user_id": guest_id, "workspace_id": "", "role": "viewer"}
     )
     try:
         accepted = await service.AcceptWorkspaceInvitation(
@@ -214,7 +214,7 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
             ),
             MagicMock(),
         )
-        assert accepted.workspace.id == company_id
+        assert accepted.workspace.id == workspace_id
         context = MagicMock()
         await service.AcceptWorkspaceInvitation(
             company_pb2.AcceptWorkspaceInvitationRequest(
@@ -228,7 +228,7 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
     with workspace_db() as db:
         assert (
             db.get(
-                WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(company_id))
+                WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(workspace_id))
             ).role
             == UserRole.viewer
         )
@@ -236,12 +236,12 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
         invitation.consumed_at = None
         invitation.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
         db.delete(
-            db.get(WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(company_id)))
+            db.get(WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(workspace_id)))
         )
         db.commit()
 
     guest_identity = verified_identity.set(
-        {"user_id": guest_id, "company_id": "", "role": "viewer"}
+        {"user_id": guest_id, "workspace_id": "", "role": "viewer"}
     )
     try:
         context = MagicMock()
@@ -265,25 +265,25 @@ async def test_member_management_is_scoped_and_preserves_owner(workspace_db):
         guest = User(email="guest@example.com", password_hash="hash")
         db.add_all([owner, guest])
         db.flush()
-        company = Company(name="Team", owner_id=owner.id, visibility="shared")
+        company = Workspace(name="Team", owner_id=owner.id, visibility="shared")
         db.add(company)
         db.flush()
         db.add_all(
             [
                 WorkspaceMembership(
-                    user_id=owner.id, company_id=company.id, role=UserRole.owner
+                    user_id=owner.id, workspace_id=company.id, role=UserRole.owner
                 ),
                 WorkspaceMembership(
-                    user_id=guest.id, company_id=company.id, role=UserRole.viewer
+                    user_id=guest.id, workspace_id=company.id, role=UserRole.viewer
                 ),
             ]
         )
         db.commit()
-        owner_id, guest_id, company_id = str(owner.id), str(guest.id), str(company.id)
-    service = CompanyService(email_service=MagicMock())
+        owner_id, guest_id, workspace_id = str(owner.id), str(guest.id), str(company.id)
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = workspace_db
     owner_identity = verified_identity.set(
-        {"user_id": owner_id, "company_id": company_id, "role": "owner"}
+        {"user_id": owner_id, "workspace_id": workspace_id, "role": "owner"}
     )
     try:
         members = await service.ListWorkspaceMembers(
@@ -312,9 +312,11 @@ async def test_member_management_is_scoped_and_preserves_owner(workspace_db):
     finally:
         verified_identity.reset(owner_identity)
     with workspace_db() as db:
-        assert db.get(WorkspaceMembership, (uuid.UUID(owner_id), uuid.UUID(company_id)))
+        assert db.get(
+            WorkspaceMembership, (uuid.UUID(owner_id), uuid.UUID(workspace_id))
+        )
         assert (
-            db.get(WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(company_id)))
+            db.get(WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(workspace_id)))
             is None
         )
 
@@ -329,34 +331,34 @@ def test_legacy_user_management_uses_membership_not_global_role(workspace_db):
         )
         db.add_all([owner, guest])
         db.flush()
-        first = Company(name="First", owner_id=owner.id, visibility="shared")
-        second = Company(name="Second", owner_id=guest.id, visibility="private")
+        first = Workspace(name="First", owner_id=owner.id, visibility="shared")
+        second = Workspace(name="Second", owner_id=guest.id, visibility="private")
         db.add_all([first, second])
         db.flush()
         db.add_all(
             [
                 WorkspaceMembership(
-                    user_id=owner.id, company_id=first.id, role=UserRole.owner
+                    user_id=owner.id, workspace_id=first.id, role=UserRole.owner
                 ),
                 WorkspaceMembership(
-                    user_id=guest.id, company_id=first.id, role=UserRole.viewer
+                    user_id=guest.id, workspace_id=first.id, role=UserRole.viewer
                 ),
                 WorkspaceMembership(
-                    user_id=guest.id, company_id=second.id, role=UserRole.owner
+                    user_id=guest.id, workspace_id=second.id, role=UserRole.owner
                 ),
             ]
         )
-        guest.company_id = second.id
+        guest.workspace_id = second.id
         db.commit()
         owner_id, guest_id, first_id, second_id = map(
             str, (owner.id, guest.id, first.id, second.id)
         )
 
-    service = CompanyService(email_service=MagicMock())
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = workspace_db
-    identity = {"user_id": owner_id, "company_id": first_id, "role": "owner"}
+    identity = {"user_id": owner_id, "workspace_id": first_id, "role": "owner"}
     listed = service._list_entities_db_sync(
-        action="list-users", company_id=uuid.UUID(first_id)
+        action="list-users", workspace_id=uuid.UUID(first_id)
     )
     assert {item.id for item in listed} == {owner_id, guest_id}
     assert (
@@ -396,12 +398,12 @@ def test_legacy_invitation_creates_membership_only_in_shared_workspace(workspace
         )
         db.add(owner)
         db.flush()
-        private = Company(name="Private", owner_id=owner.id, visibility="private")
-        shared = Company(name="Shared", owner_id=owner.id, visibility="shared")
+        private = Workspace(name="Private", owner_id=owner.id, visibility="private")
+        shared = Workspace(name="Shared", owner_id=owner.id, visibility="shared")
         db.add_all([private, shared])
         db.commit()
         private_id, shared_id = str(private.id), str(shared.id)
-    service = CompanyService(email_service=MagicMock())
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = workspace_db
     assert service._create_user_db_sync(
         "Guest", "private@example.com", "viewer", uuid.UUID(private_id)

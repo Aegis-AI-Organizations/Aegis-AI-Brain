@@ -15,7 +15,7 @@ from grpc_services.interceptors import AuthInterceptor
 from grpc_services.utils import verified_identity
 from models import (
     Base,
-    Company,
+    Workspace,
     RefreshToken,
     TokenLedger,
     User,
@@ -57,14 +57,17 @@ def test_registration_creates_one_private_workspace_and_one_credit(registration_
     access_token, refresh_token = result
     with Session(registration_db.kw["bind"]) as db:
         user = db.scalars(select(User)).one()
-        company = db.scalars(select(Company)).one()
+        company = db.scalars(select(Workspace)).one()
         membership = db.scalars(select(WorkspaceMembership)).one()
         ledger = db.scalars(select(TokenLedger)).one()
         assert user.email == "solo@example.com"
         assert verify_password("strong-password-123", user.password_hash)
         assert user.is_active and user.role == UserRole.owner
         assert (
-            user.company_id == company.id == membership.company_id == ledger.company_id
+            user.workspace_id
+            == company.id
+            == membership.workspace_id
+            == ledger.workspace_id
         )
         assert company.owner_id == user.id == membership.user_id
         assert company.visibility == "private"
@@ -74,7 +77,7 @@ def test_registration_creates_one_private_workspace_and_one_credit(registration_
         assert len(db.scalars(select(RefreshToken)).all()) == 1
         assert db.scalars(select(RefreshToken)).one().user_id == user.id
         assert jwt.decode(access_token, JWT_SECRET, algorithms=["HS256"])[
-            "company_id"
+            "workspace_id"
         ] == str(company.id)
         assert refresh_token
 
@@ -87,7 +90,7 @@ def test_duplicate_registration_does_not_grant_credit_twice(registration_db):
     assert result is None and code.name == "EMAIL_EXISTS"
     with Session(registration_db.kw["bind"]) as db:
         assert len(db.scalars(select(User)).all()) == 1
-        assert len(db.scalars(select(Company)).all()) == 1
+        assert len(db.scalars(select(Workspace)).all()) == 1
         assert len(db.scalars(select(TokenLedger)).all()) == 1
 
 
@@ -106,7 +109,7 @@ def test_registration_rolls_back_if_ledger_insert_fails(registration_db):
     event.remove(engine, "before_cursor_execute", reject_ledger)
     with Session(engine) as db:
         assert db.scalars(select(User)).all() == []
-        assert db.scalars(select(Company)).all() == []
+        assert db.scalars(select(Workspace)).all() == []
         assert db.scalars(select(WorkspaceMembership)).all() == []
         assert db.scalars(select(TokenLedger)).all() == []
         assert db.scalars(select(RefreshToken)).all() == []
@@ -119,13 +122,13 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
     (initial_token, refresh_token), _ = register(service)
     initial = jwt.decode(initial_token, JWT_SECRET, algorithms=["HS256"])
     with Session(registration_db.kw["bind"]) as db:
-        second = Company(name="Shared", visibility="shared", token_balance=0)
+        second = Workspace(name="Shared", visibility="shared", token_balance=0)
         db.add(second)
         db.flush()
         db.add(
             WorkspaceMembership(
                 user_id=uuid.UUID(initial["sub"]),
-                company_id=second.id,
+                workspace_id=second.id,
                 role=UserRole.viewer,
             )
         )
@@ -136,26 +139,26 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
     )
     assert code.name == "SUCCESS"
     claims = jwt.decode(switched, JWT_SECRET, algorithms=["HS256"])
-    assert claims["company_id"] == str(second_id)
+    assert claims["workspace_id"] == str(second_id)
     assert claims["role"] == "viewer"
     login, code = service._login_db_sync(
         auth_pb2.LoginRequest(email="solo@example.com", password="strong-password-123")
     )
     assert code.name == "SUCCESS"
-    assert jwt.decode(login[0], JWT_SECRET, algorithms=["HS256"])["company_id"] == str(
-        second_id
-    )
+    assert jwt.decode(login[0], JWT_SECRET, algorithms=["HS256"])[
+        "workspace_id"
+    ] == str(second_id)
     renewed, code = service._refresh_db_sync(refresh_token)
     assert code.name == "SUCCESS"
     assert jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["role"] == "viewer"
     with Session(registration_db.kw["bind"]) as db:
-        db.query(WorkspaceMembership).filter_by(company_id=second_id).delete()
+        db.query(WorkspaceMembership).filter_by(workspace_id=second_id).delete()
         db.commit()
     renewed, code = service._refresh_db_sync(refresh_token)
     assert code.name == "SUCCESS"
     assert (
-        jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["company_id"]
-        == initial["company_id"]
+        jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["workspace_id"]
+        == initial["workspace_id"]
     )
     denied, code = service._switch_workspace_db_sync(
         str(initial["sub"]), str(second_id)
@@ -184,7 +187,7 @@ async def test_old_jwt_uses_current_membership_and_rejects_removed_user(
     with Session(registration_db.kw["bind"]) as db:
         db.get(
             WorkspaceMembership,
-            (uuid.UUID(claims["sub"]), uuid.UUID(claims["company_id"])),
+            (uuid.UUID(claims["sub"]), uuid.UUID(claims["workspace_id"])),
         ).role = UserRole.viewer
         db.commit()
     await interceptor.intercept_service(continuation, Details())
@@ -207,13 +210,13 @@ async def test_get_me_reports_workspace_from_access_token(registration_db):
     (token, _), _ = register(service)
     claims = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
     with Session(registration_db.kw["bind"]) as db:
-        shared = Company(name="Team", visibility="shared", token_balance=0)
+        shared = Workspace(name="Team", visibility="shared", token_balance=0)
         db.add(shared)
         db.flush()
         db.add(
             WorkspaceMembership(
                 user_id=uuid.UUID(claims["sub"]),
-                company_id=shared.id,
+                workspace_id=shared.id,
                 role=UserRole.viewer,
             )
         )
@@ -221,13 +224,17 @@ async def test_get_me_reports_workspace_from_access_token(registration_db):
         shared_id = str(shared.id)
     service._switch_workspace_db_sync(claims["sub"], shared_id)
     identity_token = verified_identity.set(
-        {"user_id": claims["sub"], "company_id": claims["company_id"], "role": "owner"}
+        {
+            "user_id": claims["sub"],
+            "workspace_id": claims["workspace_id"],
+            "role": "owner",
+        }
     )
     try:
         response = await service.GetMe(auth_pb2.GetMeRequest(), MagicMock())
     finally:
         verified_identity.reset(identity_token)
-    assert response.company_id == claims["company_id"]
+    assert response.workspace_id == claims["workspace_id"]
     assert response.role == "owner"
     assert response.workspace_visibility == "private"
 

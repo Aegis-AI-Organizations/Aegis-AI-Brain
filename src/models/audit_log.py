@@ -10,7 +10,7 @@ class AuditLog(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(UUID(as_uuid=True), index=True)
-    company_id = Column(UUID(as_uuid=True), index=True)
+    workspace_id = Column(UUID(as_uuid=True), index=True)
     action = Column(String(100), nullable=False)
     target_type = Column(String(50))
     target_id = Column(String(100))
@@ -22,7 +22,7 @@ class AuditLog(Base):
         return {
             "id": str(self.id),
             "user_id": str(self.user_id) if self.user_id else None,
-            "company_id": str(self.company_id) if self.company_id else None,
+            "workspace_id": str(self.workspace_id) if self.workspace_id else None,
             "action": self.action,
             "target_type": self.target_type,
             "target_id": self.target_id,

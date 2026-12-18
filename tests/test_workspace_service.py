@@ -4,9 +4,9 @@ import grpc
 import uuid
 import asyncio
 
-from grpc_services.company import CompanyService
+from grpc_services.workspace import WorkspaceService
 import aegis.v2.company_pb2 as company_pb2
-from models.company import Company
+from models.workspace import Workspace
 import models.agent  # noqa: F401 - registers SQLAlchemy relationship targets.
 from models.onboarding_invitation import OnboardingInvitation
 from models.workspace_membership import WorkspaceMembership
@@ -18,7 +18,7 @@ VALID_AGENT_TOKEN = "ag_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg"
 
 @pytest.fixture
 def company_service():
-    service = CompanyService(email_service=MagicMock())
+    service = WorkspaceService(email_service=MagicMock())
     service._session_factory = MagicMock()
     return service
 
@@ -33,7 +33,7 @@ def mock_db(company_service):
 
 @pytest.mark.asyncio
 async def test_create_company_success(company_service, mock_db):
-    with patch("grpc_services.company.Company") as mock_company_cls:
+    with patch("grpc_services.workspace.Workspace") as mock_company_cls:
         owner_id = uuid.uuid4()
         owner = User(id=owner_id, email="owner@test.com")
         mock_db.query.return_value.filter.return_value.first.side_effect = [
@@ -68,7 +68,7 @@ async def test_create_company_success(company_service, mock_db):
                 for call in mock_db.add.call_args_list
                 if isinstance(call.args[0], WorkspaceMembership)
             )
-            assert (membership.user_id, membership.company_id, membership.role) == (
+            assert (membership.user_id, membership.workspace_id, membership.role) == (
                 owner_id,
                 mock_company.id,
                 UserRole.owner,
@@ -104,7 +104,9 @@ async def test_list_companies_superadmin_only(company_service, mock_db):
 @pytest.mark.asyncio
 async def test_list_companies_success(company_service, mock_db):
     owner = User(id=uuid.uuid4(), email="owner@test.com")
-    c1 = Company(id=uuid.uuid4(), name="C1", owner_id=owner.id, owner=owner, members=[])
+    c1 = Workspace(
+        id=uuid.uuid4(), name="C1", owner_id=owner.id, owner=owner, members=[]
+    )
     mock_db.query.return_value.options.return_value.all.return_value = [c1]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
@@ -122,7 +124,7 @@ async def test_list_companies_success(company_service, mock_db):
 
 def test_company_summary_includes_current_company_metadata(company_service):
     owner = User(id=uuid.uuid4(), email="owner@test.com", avatar_url="avatar.png")
-    company = Company(
+    company = Workspace(
         id=uuid.uuid4(),
         name="Tenant Corp",
         owner_id=owner.id,
@@ -146,7 +148,7 @@ def test_company_summary_includes_current_company_metadata(company_service):
 
 
 def test_update_current_company_db_sync(company_service, mock_db):
-    company = Company(
+    company = Workspace(
         id=uuid.uuid4(),
         name="Old Name",
         owner=User(id=uuid.uuid4(), email="owner@test.com"),
@@ -174,8 +176,8 @@ def test_update_current_company_db_sync(company_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_owner_updates_current_company(company_service, mock_db):
-    company_id = str(uuid.uuid4())
-    summary = company_pb2.CompanySummary(id=company_id, name="New Name")
+    workspace_id = str(uuid.uuid4())
+    summary = company_pb2.CompanySummary(id=workspace_id, name="New Name")
     context = MagicMock()
     context.invocation_metadata.return_value = [
         ("x-action", "update-current-company"),
@@ -183,7 +185,7 @@ async def test_owner_updates_current_company(company_service, mock_db):
 
     identity = {
         "user_id": str(uuid.uuid4()),
-        "company_id": company_id,
+        "workspace_id": workspace_id,
         "role": "owner",
     }
 
@@ -199,7 +201,7 @@ async def test_owner_updates_current_company(company_service, mock_db):
             context,
         )
 
-    assert response.id == company_id
+    assert response.id == workspace_id
     assert response.name == "New Name"
     mock_db.add.assert_called_once()
     mock_db.commit.assert_called_once()
@@ -207,13 +209,13 @@ async def test_owner_updates_current_company(company_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_onboard_company_success(company_service, mock_db):
-    with patch("grpc_services.company.Company") as mock_company_cls, patch(
-        "grpc_services.company.User"
+    with patch("grpc_services.workspace.Workspace") as mock_company_cls, patch(
+        "grpc_services.workspace.User"
     ) as mock_user_cls, patch(
-        "grpc_services.company.generate_opaque_token",
+        "grpc_services.workspace.generate_opaque_token",
         return_value="aegis_inv_raw-token",
     ), patch(
-        "grpc_services.company.send_onboarding_invitation_email",
+        "grpc_services.workspace.send_onboarding_invitation_email",
         return_value=True,
     ) as mock_send_invitation:
         mock_company = MagicMock()
@@ -243,7 +245,7 @@ async def test_onboard_company_success(company_service, mock_db):
             }
             response = await company_service.OnboardCompany(request, context)
 
-        assert response.company_id == str(mock_company.id)
+        assert response.workspace_id == str(mock_company.id)
         assert response.owner_id == str(mock_owner.id)
         assert response.deployment_token == ""
         company_kwargs = mock_company_cls.call_args.kwargs
@@ -268,7 +270,7 @@ async def test_onboard_company_success(company_service, mock_db):
             for call in mock_db.add.call_args_list
             if isinstance(call.args[0], WorkspaceMembership)
         )
-        assert (membership.user_id, membership.company_id, membership.role) == (
+        assert (membership.user_id, membership.workspace_id, membership.role) == (
             mock_owner.id,
             mock_company.id,
             UserRole.owner,
@@ -287,18 +289,18 @@ async def test_onboard_company_success(company_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_rotate_agent_token_success_for_owner(company_service, mock_db):
-    company_id = str(uuid.uuid4())
-    company = Company(id=uuid.UUID(company_id), name="Tenant")
+    workspace_id = str(uuid.uuid4())
+    company = Workspace(id=uuid.UUID(workspace_id), name="Tenant")
     mock_db.query.return_value.filter.return_value.first.return_value = company
 
     with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.company.generate_agent_token",
+        "grpc_services.workspace.generate_agent_token",
         return_value=VALID_AGENT_TOKEN,
     ):
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": company_id,
+            "workspace_id": workspace_id,
         }
 
         response = await company_service.RotateAgentToken(
@@ -312,7 +314,7 @@ async def test_rotate_agent_token_success_for_owner(company_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_rotate_agent_token_denies_cross_company_owner(company_service):
-    company_id = str(uuid.uuid4())
+    workspace_id = str(uuid.uuid4())
     other_company_id = str(uuid.uuid4())
     context = MagicMock()
 
@@ -320,11 +322,11 @@ async def test_rotate_agent_token_denies_cross_company_owner(company_service):
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": company_id,
+            "workspace_id": workspace_id,
         }
 
         response = await company_service.RotateAgentToken(
-            company_pb2.RotateAgentTokenRequest(company_id=other_company_id),
+            company_pb2.RotateAgentTokenRequest(workspace_id=other_company_id),
             context,
         )
 
@@ -334,9 +336,9 @@ async def test_rotate_agent_token_denies_cross_company_owner(company_service):
 
 @pytest.mark.asyncio
 async def test_revoke_agent_token_success_for_owner(company_service, mock_db):
-    company_id = str(uuid.uuid4())
-    company = Company(
-        id=uuid.UUID(company_id),
+    workspace_id = str(uuid.uuid4())
+    company = Workspace(
+        id=uuid.UUID(workspace_id),
         name="Tenant",
         deployment_token=hash_token(VALID_AGENT_TOKEN),
     )
@@ -346,7 +348,7 @@ async def test_revoke_agent_token_success_for_owner(company_service, mock_db):
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": company_id,
+            "workspace_id": workspace_id,
         }
 
         response = await company_service.RevokeAgentToken(
@@ -367,7 +369,7 @@ async def test_revoke_agent_token_returns_not_found(company_service, mock_db):
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "admin",
-            "company_id": str(uuid.uuid4()),
+            "workspace_id": str(uuid.uuid4()),
         }
 
         response = await company_service.RevokeAgentToken(
@@ -393,9 +395,9 @@ async def test_watch_company_updates_success(company_service):
             # Trigger an update in background
             async def trigger():
                 await asyncio.sleep(0.1)
-                # Broadcast payload: (event, company_id, entity_id, entity_name)
+                # Broadcast payload: (event, workspace_id, entity_id, entity_name)
                 broadcaster.broadcast(
-                    "team", ("COMPANY_CREATED", "c1", "c1", "Company 1")
+                    "team", ("COMPANY_CREATED", "c1", "c1", "Workspace 1")
                 )
 
             asyncio.create_task(trigger())
@@ -416,12 +418,12 @@ async def test_watch_company_updates_success(company_service):
 
 @pytest.mark.asyncio
 async def test_create_user_success(company_service, mock_db):
-    with patch("grpc_services.company.User") as mock_user_cls:
+    with patch("grpc_services.workspace.User") as mock_user_cls:
         mock_user = MagicMock()
         mock_user.id = uuid.uuid4()
         mock_user_cls.return_value = mock_user
-        company_id = uuid.uuid4()
-        company = Company(id=company_id, name="Acme Corp", visibility="shared")
+        workspace_id = uuid.uuid4()
+        company = Workspace(id=workspace_id, name="Acme Corp", visibility="shared")
 
         # Mock metadata for hijacking
         mock_context = MagicMock()
@@ -429,7 +431,7 @@ async def test_create_user_success(company_service, mock_db):
         mock_context.invocation_metadata.return_value = [
             ("x-action", "create-user"),
             ("x-user-role", "admin"),
-            ("x-company-id", str(company_id)),
+            ("x-workspace-id", str(workspace_id)),
         ]
 
         # Ensure user doesn't exist, then resolve target company.
@@ -441,11 +443,11 @@ async def test_create_user_success(company_service, mock_db):
         with (
             patch("grpc_services.utils.get_identity") as mock_get_id,
             patch(
-                "grpc_services.company.generate_opaque_token",
+                "grpc_services.workspace.generate_opaque_token",
                 return_value="aegis_inv_user-token",
             ),
             patch(
-                "grpc_services.company.send_user_invitation_email"
+                "grpc_services.workspace.send_user_invitation_email"
             ) as mock_send_invite,
         ):
             mock_get_id.return_value = {
@@ -476,10 +478,10 @@ async def test_create_user_success(company_service, mock_db):
 
 
 def test_list_users_includes_all_company_owners(company_service, mock_db):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     owner_one = User(
         id=uuid.uuid4(),
-        company_id=company_id,
+        workspace_id=workspace_id,
         name="Owner One",
         email="owner-one@test.com",
         password_hash="hash",
@@ -488,7 +490,7 @@ def test_list_users_includes_all_company_owners(company_service, mock_db):
     )
     owner_two = User(
         id=uuid.uuid4(),
-        company_id=company_id,
+        workspace_id=workspace_id,
         name="Owner Two",
         email="owner-two@test.com",
         password_hash="hash",
@@ -502,7 +504,7 @@ def test_list_users_includes_all_company_owners(company_service, mock_db):
 
     users = company_service._list_entities_db_sync(
         action="list-users",
-        company_id=str(company_id),
+        workspace_id=str(workspace_id),
     )
 
     assert [user.name for user in users] == ["Owner One", "Owner Two"]
@@ -514,10 +516,10 @@ def test_list_users_includes_all_company_owners(company_service, mock_db):
 
 
 def test_list_users_marks_inactive_collaborators(company_service, mock_db):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     inactive_user = User(
         id=uuid.uuid4(),
-        company_id=company_id,
+        workspace_id=workspace_id,
         name="Inactive User",
         email="inactive@test.com",
         password_hash="hash",
@@ -530,7 +532,7 @@ def test_list_users_marks_inactive_collaborators(company_service, mock_db):
 
     users = company_service._list_entities_db_sync(
         action="list-users",
-        company_id=str(company_id),
+        workspace_id=str(workspace_id),
     )
 
     assert users[0].org_type == company_pb2.ORGANIZATION_TYPE_UNSPECIFIED
@@ -541,42 +543,42 @@ def test_list_users_marks_inactive_collaborators(company_service, mock_db):
     [
         (
             "",
-            {"role": "viewer", "company_id": "company-1"},
+            {"role": "viewer", "workspace_id": "company-1"},
             grpc.StatusCode.PERMISSION_DENIED,
             "Insufficient permissions",
         ),
         (
             "",
-            {"role": "owner", "company_id": ""},
+            {"role": "owner", "workspace_id": ""},
             grpc.StatusCode.PERMISSION_DENIED,
             "Missing company scope",
         ),
         (
             "company-2",
-            {"role": "owner", "company_id": "company-1"},
+            {"role": "owner", "workspace_id": "company-1"},
             grpc.StatusCode.PERMISSION_DENIED,
             "Cannot manage another company's collaborators",
         ),
         (
             "",
-            {"role": "superadmin", "company_id": ""},
+            {"role": "superadmin", "workspace_id": ""},
             grpc.StatusCode.INVALID_ARGUMENT,
-            "Missing company_id",
+            "Missing workspace_id",
         ),
     ],
 )
-def test_resolve_user_management_company_id_rejects_invalid_scope(
+def test_resolve_user_management_workspace_id_rejects_invalid_scope(
     company_service,
     request_company_id,
     identity,
     expected_code,
     expected_message,
 ):
-    company_id, code, message = company_service._resolve_user_management_company_id(
+    workspace_id, code, message = company_service._resolve_user_management_workspace_id(
         request_company_id, identity
     )
 
-    assert company_id is None
+    assert workspace_id is None
     assert code == expected_code
     assert message == expected_message
 
@@ -592,18 +594,18 @@ def test_validate_managed_user_role_rejects_unknown_role(company_service):
 
 @pytest.mark.asyncio
 async def test_owner_updates_tenant_user_role(company_service, mock_db):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     target_user_id = uuid.uuid4()
     target_user = User(
         id=target_user_id,
-        company_id=company_id,
+        workspace_id=workspace_id,
         name="Viewer",
         email="viewer@test.com",
         password_hash="hash",
         role=UserRole.viewer,
     )
     membership = WorkspaceMembership(
-        user_id=target_user_id, company_id=company_id, role=UserRole.viewer
+        user_id=target_user_id, workspace_id=workspace_id, role=UserRole.viewer
     )
     membership.user = target_user
     mock_db.get.return_value = membership
@@ -613,14 +615,14 @@ async def test_owner_updates_tenant_user_role(company_service, mock_db):
     context.invocation_metadata.return_value = [
         ("x-action", "update-user-role"),
         ("x-user-role", "operateur"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": str(company_id),
+            "workspace_id": str(workspace_id),
         }
 
         response = await company_service.CreateCompany(
@@ -635,19 +637,19 @@ async def test_owner_updates_tenant_user_role(company_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_owner_cannot_assign_internal_role(company_service):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     context = MagicMock()
     context.invocation_metadata.return_value = [
         ("x-action", "update-user-role"),
         ("x-user-role", "admin"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": str(company_id),
+            "workspace_id": str(workspace_id),
         }
 
         await company_service.CreateCompany(
@@ -660,19 +662,19 @@ async def test_owner_cannot_assign_internal_role(company_service):
 
 @pytest.mark.asyncio
 async def test_billing_client_role_is_no_longer_assignable(company_service):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     context = MagicMock()
     context.invocation_metadata.return_value = [
         ("x-action", "update-user-role"),
         ("x-user-role", "billing_client"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "superadmin",
-            "company_id": str(company_id),
+            "workspace_id": str(workspace_id),
         }
 
         await company_service.CreateCompany(
@@ -687,20 +689,20 @@ async def test_billing_client_role_is_no_longer_assignable(company_service):
 
 @pytest.mark.asyncio
 async def test_owner_cannot_update_own_role(company_service):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     owner_id = uuid.uuid4()
     context = MagicMock()
     context.invocation_metadata.return_value = [
         ("x-action", "update-user-role"),
         ("x-user-role", "viewer"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(owner_id),
             "role": "owner",
-            "company_id": str(company_id),
+            "workspace_id": str(workspace_id),
         }
 
         await company_service.CreateCompany(
@@ -713,18 +715,18 @@ async def test_owner_cannot_update_own_role(company_service):
 
 @pytest.mark.asyncio
 async def test_owner_deactivates_tenant_user(company_service, mock_db):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     target_user_id = uuid.uuid4()
     target_user = User(
         id=target_user_id,
-        company_id=company_id,
+        workspace_id=workspace_id,
         name="Viewer",
         email="viewer@test.com",
         password_hash="hash",
         role=UserRole.viewer,
     )
     membership = WorkspaceMembership(
-        user_id=target_user_id, company_id=company_id, role=UserRole.viewer
+        user_id=target_user_id, workspace_id=workspace_id, role=UserRole.viewer
     )
     membership.user = target_user
     mock_db.get.return_value = membership
@@ -734,14 +736,14 @@ async def test_owner_deactivates_tenant_user(company_service, mock_db):
     context.peer.return_value = "127.0.0.1"
     context.invocation_metadata.return_value = [
         ("x-action", "deactivate-user"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": str(company_id),
+            "workspace_id": str(workspace_id),
         }
 
         response = await company_service.CreateCompany(
@@ -755,19 +757,19 @@ async def test_owner_deactivates_tenant_user(company_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_owner_deactivates_another_owner(company_service, mock_db):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     requester_id = uuid.uuid4()
     target_owner_id = uuid.uuid4()
     target_owner = User(
         id=target_owner_id,
-        company_id=company_id,
+        workspace_id=workspace_id,
         name="Other Owner",
         email="other-owner@test.com",
         password_hash="hash",
         role=UserRole.owner,
     )
     membership = WorkspaceMembership(
-        user_id=target_owner_id, company_id=company_id, role=UserRole.owner
+        user_id=target_owner_id, workspace_id=workspace_id, role=UserRole.owner
     )
     membership.user = target_owner
     mock_db.get.return_value = membership
@@ -776,14 +778,14 @@ async def test_owner_deactivates_another_owner(company_service, mock_db):
     context.peer.return_value = "127.0.0.1"
     context.invocation_metadata.return_value = [
         ("x-action", "deactivate-user"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(requester_id),
             "role": "owner",
-            "company_id": str(company_id),
+            "workspace_id": str(workspace_id),
         }
 
         response = await company_service.CreateCompany(
@@ -799,19 +801,19 @@ async def test_owner_deactivates_another_owner(company_service, mock_db):
 async def test_superadmin_deactivates_company_owner_linked_by_owner_id(
     company_service, mock_db
 ):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     target_owner_id = uuid.uuid4()
     target_owner = User(
         id=target_owner_id,
-        company_id=None,
-        name="Company Owner",
+        workspace_id=None,
+        name="Workspace Owner",
         email="owner@test.com",
         password_hash="hash",
         role=UserRole.owner,
         is_active=True,
     )
     membership = WorkspaceMembership(
-        user_id=target_owner_id, company_id=company_id, role=UserRole.owner
+        user_id=target_owner_id, workspace_id=workspace_id, role=UserRole.owner
     )
     membership.user = target_owner
     mock_db.get.return_value = membership
@@ -821,14 +823,14 @@ async def test_superadmin_deactivates_company_owner_linked_by_owner_id(
     context.invocation_metadata.return_value = [
         ("x-action", "set-user-active"),
         ("x-user-active", "false"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "superadmin",
-            "company_id": "",
+            "workspace_id": "",
         }
 
         response = await company_service.CreateCompany(
@@ -842,11 +844,11 @@ async def test_superadmin_deactivates_company_owner_linked_by_owner_id(
 
 @pytest.mark.asyncio
 async def test_owner_reactivates_tenant_user(company_service, mock_db):
-    company_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
     target_user_id = uuid.uuid4()
     target_user = User(
         id=target_user_id,
-        company_id=company_id,
+        workspace_id=workspace_id,
         name="Viewer",
         email="viewer@test.com",
         password_hash="hash",
@@ -854,7 +856,7 @@ async def test_owner_reactivates_tenant_user(company_service, mock_db):
         is_active=False,
     )
     membership = WorkspaceMembership(
-        user_id=target_user_id, company_id=company_id, role=UserRole.viewer
+        user_id=target_user_id, workspace_id=workspace_id, role=UserRole.viewer
     )
     membership.user = target_user
     mock_db.get.return_value = membership
@@ -865,14 +867,14 @@ async def test_owner_reactivates_tenant_user(company_service, mock_db):
     context.invocation_metadata.return_value = [
         ("x-action", "set-user-active"),
         ("x-user-active", "true"),
-        ("x-company-id", str(company_id)),
+        ("x-workspace-id", str(workspace_id)),
     ]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
             "role": "owner",
-            "company_id": str(company_id),
+            "workspace_id": str(workspace_id),
         }
 
         response = await company_service.CreateCompany(

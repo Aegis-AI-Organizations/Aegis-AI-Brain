@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import aegis.v2.company_pb2 as company_pb2
 import aegis.v2.company_pb2_grpc as company_pb2_grpc
 from config.db import get_session_factory
-from models.company import Company
+from models.workspace import Workspace
 from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserRole, UserActivationStatus
 from models.workspace_membership import WorkspaceMembership
@@ -67,8 +67,8 @@ class CompanyCreateError(enum.Enum):
     DB_ERROR = 3
 
 
-class CompanyService(company_pb2_grpc.CompanyServiceServicer):
-    """CompanyService handles company creation and administrative listing."""
+class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
+    """WorkspaceService handles company creation and administrative listing."""
 
     def __init__(self, email_service: EmailService | None = None):
         self._session_factory = None
@@ -82,7 +82,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
     @staticmethod
     def _workspace_summary(membership, active_id):
-        company = membership.company
+        company = membership.workspace
         return company_pb2.WorkspaceSummary(
             id=str(company.id),
             name=company.name,
@@ -97,7 +97,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             with self.session_factory() as db:
                 memberships = (
                     db.query(WorkspaceMembership)
-                    .options(joinedload(WorkspaceMembership.company))
+                    .options(joinedload(WorkspaceMembership.workspace))
                     .filter(
                         WorkspaceMembership.user_id == uuid.UUID(identity["user_id"])
                     )
@@ -105,7 +105,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 )
                 return company_pb2.ListWorkspacesResponse(
                     workspaces=[
-                        self._workspace_summary(m, identity.get("company_id"))
+                        self._workspace_summary(m, identity.get("workspace_id"))
                         for m in memberships
                     ]
                 )
@@ -128,7 +128,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 user = db.get(User, uuid.UUID(identity["user_id"]))
                 if not user or not user.is_active:
                     return None
-                company = Company(
+                company = Workspace(
                     name=name,
                     visibility=request.visibility,
                     owner_id=user.id,
@@ -137,12 +137,12 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 db.add(company)
                 db.flush()
                 membership = WorkspaceMembership(
-                    user_id=user.id, company_id=company.id, role=UserRole.owner
+                    user_id=user.id, workspace_id=company.id, role=UserRole.owner
                 )
-                membership.company = company
+                membership.workspace = company
                 db.add(membership)
                 summary = self._workspace_summary(
-                    membership, identity.get("company_id")
+                    membership, identity.get("workspace_id")
                 )
                 db.commit()
                 return summary
@@ -162,8 +162,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         def convert():
             with self.session_factory() as db:
                 company = (
-                    db.query(Company)
-                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    db.query(Workspace)
+                    .filter(Workspace.id == uuid.UUID(identity["workspace_id"]))
                     .with_for_update()
                     .first()
                 )
@@ -175,17 +175,17 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 if request.visibility == "private":
                     members = (
                         db.query(WorkspaceMembership)
-                        .filter(WorkspaceMembership.company_id == company.id)
+                        .filter(WorkspaceMembership.workspace_id == company.id)
                         .count()
                     )
                     if members != 1:
                         return None, grpc.StatusCode.FAILED_PRECONDITION
                     db.query(WorkspaceInvitation).filter(
-                        WorkspaceInvitation.company_id == company.id,
+                        WorkspaceInvitation.workspace_id == company.id,
                         WorkspaceInvitation.consumed_at.is_(None),
                     ).delete(synchronize_session=False)
                 company.visibility = request.visibility
-                summary = self._workspace_summary(membership, identity["company_id"])
+                summary = self._workspace_summary(membership, identity["workspace_id"])
                 db.commit()
                 return summary, None
 
@@ -218,8 +218,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         def invite():
             with self.session_factory() as db:
                 company = (
-                    db.query(Company)
-                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    db.query(Workspace)
+                    .filter(Workspace.id == uuid.UUID(identity["workspace_id"]))
                     .with_for_update()
                     .first()
                 )
@@ -237,7 +237,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 token = generate_opaque_token("aegis_ws_")
                 db.add(
                     WorkspaceInvitation(
-                        company_id=company.id,
+                        workspace_id=company.id,
                         email=email,
                         role=UserRole(request.role),
                         token_hash=hash_token(token),
@@ -287,8 +287,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 if not invitation:
                     return None, grpc.StatusCode.INVALID_ARGUMENT
                 company = (
-                    db.query(Company)
-                    .filter(Company.id == invitation.company_id)
+                    db.query(Workspace)
+                    .filter(Workspace.id == invitation.workspace_id)
                     .with_for_update()
                     .first()
                 )
@@ -312,13 +312,13 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 if db.get(WorkspaceMembership, (user.id, company.id)):
                     return None, grpc.StatusCode.ALREADY_EXISTS
                 membership = WorkspaceMembership(
-                    user_id=user.id, company_id=company.id, role=invitation.role
+                    user_id=user.id, workspace_id=company.id, role=invitation.role
                 )
-                membership.company = company
+                membership.workspace = company
                 db.add(membership)
                 invitation.consumed_at = datetime.now(timezone.utc)
                 summary = self._workspace_summary(
-                    membership, identity.get("company_id")
+                    membership, identity.get("workspace_id")
                 )
                 db.commit()
                 return summary, None
@@ -333,16 +333,16 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
     async def ListWorkspaceMembers(self, request, context, identity):
         def load():
             with self.session_factory() as db:
-                company_id = uuid.UUID(identity["company_id"])
+                workspace_id = uuid.UUID(identity["workspace_id"])
                 if not db.get(
-                    WorkspaceMembership, (uuid.UUID(identity["user_id"]), company_id)
+                    WorkspaceMembership, (uuid.UUID(identity["user_id"]), workspace_id)
                 ):
                     return None
                 return [
                     self._workspace_member(member)
                     for member in db.query(WorkspaceMembership)
                     .options(joinedload(WorkspaceMembership.user))
-                    .filter(WorkspaceMembership.company_id == company_id)
+                    .filter(WorkspaceMembership.workspace_id == workspace_id)
                     .all()
                 ]
 
@@ -366,8 +366,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         def update():
             with self.session_factory() as db:
                 company = (
-                    db.query(Company)
-                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    db.query(Workspace)
+                    .filter(Workspace.id == uuid.UUID(identity["workspace_id"]))
                     .with_for_update()
                     .first()
                 )
@@ -404,8 +404,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         def remove():
             with self.session_factory() as db:
                 company = (
-                    db.query(Company)
-                    .filter(Company.id == uuid.UUID(identity["company_id"]))
+                    db.query(Workspace)
+                    .filter(Workspace.id == uuid.UUID(identity["workspace_id"]))
                     .with_for_update()
                     .first()
                 )
@@ -422,8 +422,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                     return grpc.StatusCode.NOT_FOUND
                 db.delete(member)
                 user = db.get(User, target_id)
-                if user.company_id == company.id:
-                    user.company_id = None
+                if user.workspace_id == company.id:
+                    user.workspace_id = None
                 db.commit()
                 return None
 
@@ -432,62 +432,64 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             context.set_code(error)
         return company_pb2.RemoveWorkspaceMemberResponse(success=error is None)
 
-    def _resolve_agent_token_company_id(self, request_company_id: str, identity):
+    def _resolve_agent_token_workspace_id(self, request_workspace_id: str, identity):
         role = identity["role"]
         allowed_roles = ["superadmin", "admin", "owner"]
         if role not in allowed_roles:
             return None, grpc.StatusCode.PERMISSION_DENIED, "Insufficient permissions"
 
-        identity_company_id = str(identity.get("company_id") or "")
+        identity_workspace_id = str(identity.get("workspace_id") or "")
         if role == "owner":
-            if not identity_company_id:
+            if not identity_workspace_id:
                 return None, grpc.StatusCode.PERMISSION_DENIED, "Missing company scope"
-            if request_company_id and request_company_id != identity_company_id:
+            if request_workspace_id and request_workspace_id != identity_workspace_id:
                 return (
                     None,
                     grpc.StatusCode.PERMISSION_DENIED,
                     "Cannot manage another company token",
                 )
-            return identity_company_id, None, None
+            return identity_workspace_id, None, None
 
-        target_company_id = request_company_id or identity_company_id
-        if not target_company_id:
-            return None, grpc.StatusCode.INVALID_ARGUMENT, "Missing company_id"
-        return target_company_id, None, None
+        target_workspace_id = request_workspace_id or identity_workspace_id
+        if not target_workspace_id:
+            return None, grpc.StatusCode.INVALID_ARGUMENT, "Missing workspace_id"
+        return target_workspace_id, None, None
 
-    def _resolve_user_management_company_id(self, request_company_id: str, identity):
+    def _resolve_user_management_workspace_id(
+        self, request_workspace_id: str, identity
+    ):
         role = identity["role"]
         allowed_roles = ["superadmin", "admin", "owner"]
         if role not in allowed_roles:
             return None, grpc.StatusCode.PERMISSION_DENIED, "Insufficient permissions"
 
-        identity_company_id = str(identity.get("company_id") or "")
+        identity_workspace_id = str(identity.get("workspace_id") or "")
         if role == "owner":
-            if not identity_company_id:
+            if not identity_workspace_id:
                 return None, grpc.StatusCode.PERMISSION_DENIED, "Missing company scope"
-            if request_company_id and request_company_id != identity_company_id:
+            if request_workspace_id and request_workspace_id != identity_workspace_id:
                 return (
                     None,
                     grpc.StatusCode.PERMISSION_DENIED,
                     "Cannot manage another company's collaborators",
                 )
-            return identity_company_id, None, None
+            return identity_workspace_id, None, None
 
-        target_company_id = request_company_id or identity_company_id
-        if not target_company_id:
-            return None, grpc.StatusCode.INVALID_ARGUMENT, "Missing company_id"
-        return target_company_id, None, None
+        target_workspace_id = request_workspace_id or identity_workspace_id
+        if not target_workspace_id:
+            return None, grpc.StatusCode.INVALID_ARGUMENT, "Missing workspace_id"
+        return target_workspace_id, None, None
 
-    def _resolve_current_company_id(self, identity):
+    def _resolve_current_workspace_id(self, identity):
         role = identity["role"]
         allowed_roles = ["superadmin", "admin", "owner"]
         if role not in allowed_roles:
             return None, grpc.StatusCode.PERMISSION_DENIED, "Insufficient permissions"
 
-        company_id = str(identity.get("company_id") or "")
-        if not company_id:
+        workspace_id = str(identity.get("workspace_id") or "")
+        if not workspace_id:
             return None, grpc.StatusCode.PERMISSION_DENIED, "Missing company scope"
-        return company_id, None, None
+        return workspace_id, None, None
 
     def _validate_managed_user_role(self, role: str, identity):
         try:
@@ -509,7 +511,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
         return user_role, None
 
-    def _company_summary(self, company: Company):
+    def _company_summary(self, company: Workspace):
         owner_email = company.owner.email if company.owner else ""
         owner_id = str(company.owner_id) if company.owner_id else ""
         members = list(company.members or [])
@@ -537,12 +539,12 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         }
         return company_pb2.CompanySummary(**summary_kwargs)
 
-    def _update_current_company_db_sync(self, company_id, name, org_size, org_type):
+    def _update_current_company_db_sync(self, workspace_id, name, org_size, org_type):
         with self.session_factory() as db:
             company = (
-                db.query(Company)
-                .options(joinedload(Company.owner), joinedload(Company.members))
-                .filter(Company.id == company_id)
+                db.query(Workspace)
+                .options(joinedload(Workspace.owner), joinedload(Workspace.members))
+                .filter(Workspace.id == workspace_id)
                 .first()
             )
             if not company:
@@ -571,20 +573,22 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 return None, CompanyCreateError.OWNER_NOT_FOUND
 
             # 2. Check if company name already exists
-            existing = db.query(Company).filter(Company.name == name).first()
+            existing = db.query(Workspace).filter(Workspace.name == name).first()
             if existing:
                 return None, CompanyCreateError.NAME_EXISTS
 
             try:
-                new_company = Company(name=name, owner_id=owner.id)
+                new_company = Workspace(name=name, owner_id=owner.id)
                 db.add(new_company)
                 db.flush()  # Get ID
 
-                # Update user's company_id
-                owner.company_id = new_company.id
+                # Update user's workspace_id
+                owner.workspace_id = new_company.id
                 db.add(
                     WorkspaceMembership(
-                        user_id=owner.id, company_id=new_company.id, role=UserRole.owner
+                        user_id=owner.id,
+                        workspace_id=new_company.id,
+                        role=UserRole.owner,
                     )
                 )
 
@@ -619,7 +623,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
             # 2. Check if company name already exists
             existing_company = (
-                db.query(Company).filter(Company.name == company_name).first()
+                db.query(Workspace).filter(Workspace.name == company_name).first()
             )
             if existing_company:
                 return None, None, None, None, "Company already exists with this name"
@@ -627,7 +631,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             try:
                 # 3. Create Company. The agent deployment token is generated later
                 # during owner activation so the customer can see it exactly once.
-                new_company = Company(name=company_name)
+                new_company = Workspace(name=company_name)
                 db.add(new_company)
                 db.flush()  # Get ID
 
@@ -639,7 +643,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                     email=owner_email,
                     password_hash=hash_password(placeholder_password),
                     role=UserRole.owner,
-                    company_id=new_company.id,
+                    workspace_id=new_company.id,
                     is_active=False,
                     activation_status=UserActivationStatus.pending_activation,
                 )
@@ -648,7 +652,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 db.add(
                     WorkspaceMembership(
                         user_id=new_owner.id,
-                        company_id=new_company.id,
+                        workspace_id=new_company.id,
                         role=UserRole.owner,
                     )
                 )
@@ -706,7 +710,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             request.owner_email,
         )
 
-        company_id, owner_id, token, invitation_token, error = res
+        workspace_id, owner_id, token, invitation_token, error = res
 
         if error:
             if "already exists" in error:
@@ -721,10 +725,10 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             with self.session_factory() as db:
                 audit = AuditLog(
                     user_id=identity["user_id"],
-                    company_id=identity.get("company_id"),
+                    workspace_id=identity.get("workspace_id"),
                     action="ONBOARD_COMPANY",
                     target_type="COMPANY",
-                    target_id=company_id,
+                    target_id=workspace_id,
                     ip_address=context.peer(),
                     details={
                         "company_name": request.company_name,
@@ -753,12 +757,12 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             )
 
         return company_pb2.OnboardCompanyResponse(
-            company_id=company_id, owner_id=owner_id, deployment_token=token
+            workspace_id=workspace_id, owner_id=owner_id, deployment_token=token
         )
 
-    def _rotate_agent_token_db_sync(self, company_id: str):
+    def _rotate_agent_token_db_sync(self, workspace_id: str):
         with self.session_factory() as db:
-            company = db.query(Company).filter(Company.id == company_id).first()
+            company = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not company:
                 return None, "not_found"
 
@@ -772,9 +776,9 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 logger.exception("Failed to rotate agent token")
                 return None, str(exc)
 
-    def _revoke_agent_token_db_sync(self, company_id: str):
+    def _revoke_agent_token_db_sync(self, workspace_id: str):
         with self.session_factory() as db:
-            company = db.query(Company).filter(Company.id == company_id).first()
+            company = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not company:
                 return False, "not_found"
 
@@ -791,8 +795,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
     async def RotateAgentToken(
         self, request: company_pb2.RotateAgentTokenRequest, context, identity
     ) -> company_pb2.RotateAgentTokenResponse:
-        company_id, status_code, details = self._resolve_agent_token_company_id(
-            request.company_id, identity
+        workspace_id, status_code, details = self._resolve_agent_token_workspace_id(
+            request.workspace_id, identity
         )
         if status_code:
             context.set_code(status_code)
@@ -800,7 +804,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             return company_pb2.RotateAgentTokenResponse()
 
         token, error = await asyncio.to_thread(
-            self._rotate_agent_token_db_sync, company_id
+            self._rotate_agent_token_db_sync, workspace_id
         )
         if error:
             context.set_code(
@@ -817,8 +821,8 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
     async def RevokeAgentToken(
         self, request: company_pb2.RevokeAgentTokenRequest, context, identity
     ) -> company_pb2.RevokeAgentTokenResponse:
-        company_id, status_code, details = self._resolve_agent_token_company_id(
-            request.company_id, identity
+        workspace_id, status_code, details = self._resolve_agent_token_workspace_id(
+            request.workspace_id, identity
         )
         if status_code:
             context.set_code(status_code)
@@ -826,7 +830,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             return company_pb2.RevokeAgentTokenResponse()
 
         success, error = await asyncio.to_thread(
-            self._revoke_agent_token_db_sync, company_id
+            self._revoke_agent_token_db_sync, workspace_id
         )
         if error:
             context.set_code(
@@ -843,15 +847,17 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         self,
         search_query: str = "",
         action: str = "list-companies",
-        company_id: str = "",
+        workspace_id: str = "",
     ):
         with self.session_factory() as db:
             if action == "list-users":
                 query = db.query(User, WorkspaceMembership.role).join(
                     WorkspaceMembership, WorkspaceMembership.user_id == User.id
                 )
-                if company_id:
-                    query = query.filter(WorkspaceMembership.company_id == company_id)
+                if workspace_id:
+                    query = query.filter(
+                        WorkspaceMembership.workspace_id == workspace_id
+                    )
                 if search_query:
                     query = query.filter(
                         (User.name.ilike(f"%{search_query}%"))
@@ -864,7 +870,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                     summary_kwargs = {
                         "id": str(u.id),
                         "name": u.name,
-                        "owner_id": str(u.company_id) if u.company_id else "",
+                        "owner_id": str(u.workspace_id) if u.workspace_id else "",
                         "owner_email": u.email,
                         "deployment_token": membership_role.value,
                         "member_count": 0,
@@ -878,17 +884,17 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 return result
             else:
                 # Company search logic
-                query = db.query(Company).options(
-                    joinedload(Company.owner), joinedload(Company.members)
+                query = db.query(Workspace).options(
+                    joinedload(Workspace.owner), joinedload(Workspace.members)
                 )
-                if company_id:
-                    query = query.filter(Company.id == company_id)
+                if workspace_id:
+                    query = query.filter(Workspace.id == workspace_id)
                 if search_query:
                     query = query.filter(
-                        (Company.name.ilike(f"%{search_query}%"))
-                        | (Company.members.any(User.name.ilike(f"%{search_query}%")))
-                        | (Company.members.any(User.email.ilike(f"%{search_query}%")))
-                        | (Company.id.cast(String).ilike(f"%{search_query}%"))
+                        (Workspace.name.ilike(f"%{search_query}%"))
+                        | (Workspace.members.any(User.name.ilike(f"%{search_query}%")))
+                        | (Workspace.members.any(User.email.ilike(f"%{search_query}%")))
+                        | (Workspace.id.cast(String).ilike(f"%{search_query}%"))
                     )
                 companies = query.all()
 
@@ -908,19 +914,19 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         metadata = dict(context.invocation_metadata())
         search_query = metadata.get("x-query", "")
         action = metadata.get("x-action", "list-companies")
-        company_id = metadata.get("x-company-id", "")
+        workspace_id = metadata.get("x-workspace-id", "")
 
         # RBAC: Only admin/superadmin/commercial can search everything
         # Owners can only search their own company users or see their own company
         allowed_roles = ["superadmin", "admin", "commercial"]
         if identity["role"] not in allowed_roles:
-            user_company_id = str(identity.get("company_id", ""))
-            if action == "list-users" and company_id == user_company_id:
+            user_workspace_id = str(identity.get("workspace_id", ""))
+            if action == "list-users" and workspace_id == user_workspace_id:
                 pass  # Allowed
             elif action == "list-companies":
                 # Force visibility to their own company only
-                company_id = user_company_id
-                if not company_id:
+                workspace_id = user_workspace_id
+                if not workspace_id:
                     context.set_code(grpc.StatusCode.PERMISSION_DENIED)
                     return company_pb2.ListCompaniesResponse()
             else:
@@ -929,7 +935,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
         try:
             entities = await asyncio.to_thread(
-                self._list_entities_db_sync, search_query, action, company_id
+                self._list_entities_db_sync, search_query, action, workspace_id
             )
             return company_pb2.ListCompaniesResponse(companies=entities)
         except Exception:
@@ -937,14 +943,14 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return company_pb2.ListCompaniesResponse()
 
-    def _create_user_db_sync(self, name, email, role, company_id):
+    def _create_user_db_sync(self, name, email, role, workspace_id):
         with self.session_factory() as db:
             # Check if email exists
             existing = db.query(User).filter(User.email == email).first()
             if existing:
                 return None, None, None, "Email already in use"
 
-            company = db.query(Company).filter(Company.id == company_id).first()
+            company = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not company:
                 return None, None, None, "Company not found"
             if company.visibility != "shared":
@@ -962,7 +968,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                     email=email,
                     password_hash=hash_password(placeholder_password),
                     role=user_role,
-                    company_id=company_id,
+                    workspace_id=workspace_id,
                     is_active=False,
                     activation_status=UserActivationStatus.pending_activation,
                 )
@@ -970,7 +976,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 db.flush()
                 db.add(
                     WorkspaceMembership(
-                        user_id=new_user.id, company_id=company.id, role=user_role
+                        user_id=new_user.id, workspace_id=company.id, role=user_role
                     )
                 )
 
@@ -985,20 +991,20 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 db.commit()
                 # Broadcast user creation
                 broadcaster.broadcast(
-                    "team", ("USER_CREATED", str(company_id), str(new_user.id), name)
+                    "team", ("USER_CREATED", str(workspace_id), str(new_user.id), name)
                 )
                 return str(new_user.id), invitation_token, company.name, None
             except Exception as e:
                 db.rollback()
                 return None, None, None, str(e)
 
-    def _update_user_role_db_sync(self, user_id, role, company_id, identity):
+    def _update_user_role_db_sync(self, user_id, role, workspace_id, identity):
         requester_id = str(identity.get("user_id") or "")
         if requester_id and requester_id == str(user_id):
             return None, "Cannot update your own role"
         if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(
-            company_id
-        ) != str(identity.get("company_id")):
+            workspace_id
+        ) != str(identity.get("workspace_id")):
             return None, "User not found"
 
         with self.session_factory() as db:
@@ -1006,7 +1012,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             if role_error:
                 return None, role_error
 
-            membership = db.get(WorkspaceMembership, (user_id, company_id))
+            membership = db.get(WorkspaceMembership, (user_id, workspace_id))
             if not membership:
                 return None, "User not found"
             if membership.role == UserRole.owner:
@@ -1017,24 +1023,24 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 "team",
                 (
                     "USER_UPDATED",
-                    str(company_id),
+                    str(workspace_id),
                     str(user_id),
                     membership.user.name or "",
                 ),
             )
             return str(user_id), None
 
-    def _set_user_active_db_sync(self, user_id, company_id, identity, is_active):
+    def _set_user_active_db_sync(self, user_id, workspace_id, identity, is_active):
         requester_id = str(identity.get("user_id") or "")
         if requester_id and requester_id == str(user_id):
             return None, "Cannot change your own account status"
         if identity.get("role") not in {"superadmin", "admin", "commercial"} and str(
-            company_id
-        ) != str(identity.get("company_id")):
+            workspace_id
+        ) != str(identity.get("workspace_id")):
             return None, "User not found"
 
         with self.session_factory() as db:
-            membership = db.get(WorkspaceMembership, (user_id, company_id))
+            membership = db.get(WorkspaceMembership, (user_id, workspace_id))
             if not membership:
                 return None, "User not found"
             if membership.role == UserRole.owner:
@@ -1053,12 +1059,12 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             event_type = "USER_REACTIVATED" if is_active else "USER_DEACTIVATED"
             broadcaster.broadcast(
                 "team",
-                (event_type, str(company_id), str(user.id), user.name or ""),
+                (event_type, str(workspace_id), str(user.id), user.name or ""),
             )
             return str(user.id), None
 
-    def _deactivate_user_db_sync(self, user_id, company_id, identity):
-        return self._set_user_active_db_sync(user_id, company_id, identity, False)
+    def _deactivate_user_db_sync(self, user_id, workspace_id, identity):
+        return self._set_user_active_db_sync(user_id, workspace_id, identity, False)
 
     @with_identity(verified_only=True)
     async def CreateCompany(
@@ -1068,7 +1074,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         action = metadata.get("x-action", "create-company")
 
         if action == "update-current-company":
-            company_id, status_code, details = self._resolve_current_company_id(
+            workspace_id, status_code, details = self._resolve_current_workspace_id(
                 identity
             )
             if status_code:
@@ -1078,7 +1084,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
             summary, error = await asyncio.to_thread(
                 self._update_current_company_db_sync,
-                company_id,
+                workspace_id,
                 request.name.strip(),
                 request.org_size,
                 request.org_type,
@@ -1093,10 +1099,10 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 with self.session_factory() as db:
                     audit = AuditLog(
                         user_id=identity["user_id"],
-                        company_id=company_id,
+                        workspace_id=workspace_id,
                         action="UPDATE_CURRENT_COMPANY",
                         target_type="COMPANY",
-                        target_id=company_id,
+                        target_id=workspace_id,
                         ip_address=context.peer(),
                         details={
                             "name": request.name,
@@ -1116,8 +1122,10 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             return company_pb2.CreateCompanyResponse(id=summary.id, name=summary.name)
 
         if action in {"update-user-role", "deactivate-user", "set-user-active"}:
-            company_id, status_code, details = self._resolve_user_management_company_id(
-                metadata.get("x-company-id", ""), identity
+            workspace_id, status_code, details = (
+                self._resolve_user_management_workspace_id(
+                    metadata.get("x-workspace-id", ""), identity
+                )
             )
             if status_code:
                 context.set_code(status_code)
@@ -1135,7 +1143,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                     self._update_user_role_db_sync,
                     user_id,
                     metadata.get("x-user-role", ""),
-                    company_id,
+                    workspace_id,
                     identity,
                 )
                 audit_action = "UPDATE_USER_ROLE"
@@ -1149,7 +1157,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 updated_id, error = await asyncio.to_thread(
                     self._set_user_active_db_sync,
                     user_id,
-                    company_id,
+                    workspace_id,
                     identity,
                     requested_status == "true",
                 )
@@ -1160,7 +1168,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 )
             else:
                 updated_id, error = await asyncio.to_thread(
-                    self._deactivate_user_db_sync, user_id, company_id, identity
+                    self._deactivate_user_db_sync, user_id, workspace_id, identity
                 )
                 audit_action = "DEACTIVATE_USER"
 
@@ -1179,13 +1187,13 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 with self.session_factory() as db:
                     audit = AuditLog(
                         user_id=identity["user_id"],
-                        company_id=company_id,
+                        workspace_id=workspace_id,
                         action=audit_action,
                         target_type="USER",
                         target_id=updated_id,
                         ip_address=context.peer(),
                         details={
-                            "company_id": company_id,
+                            "workspace_id": workspace_id,
                             "role": metadata.get("x-user-role", ""),
                         },
                     )
@@ -1198,8 +1206,10 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
 
         if action == "create-user":
             # Hijack for user creation
-            company_id, status_code, details = self._resolve_user_management_company_id(
-                metadata.get("x-company-id", ""), identity
+            workspace_id, status_code, details = (
+                self._resolve_user_management_workspace_id(
+                    metadata.get("x-workspace-id", ""), identity
+                )
             )
             if status_code:
                 context.set_code(status_code)
@@ -1218,7 +1228,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 request.name,
                 request.owner_email,  # using owner_email field as user email
                 user_role,
-                company_id,
+                workspace_id,
             )
 
             if error:
@@ -1231,7 +1241,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                 with self.session_factory() as db:
                     audit = AuditLog(
                         user_id=identity["user_id"],
-                        company_id=identity.get("company_id"),
+                        workspace_id=identity.get("workspace_id"),
                         action="CREATE_USER",
                         target_type="USER",
                         target_id=user_id,
@@ -1240,7 +1250,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                             "name": request.name,
                             "email": request.owner_email,
                             "role": user_role,
-                            "company_id": company_id,
+                            "workspace_id": workspace_id,
                             "invitation_generated": bool(invitation_token),
                         },
                     )
@@ -1284,7 +1294,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             with self.session_factory() as db:
                 audit = AuditLog(
                     user_id=identity["user_id"],
-                    company_id=identity.get("company_id"),
+                    workspace_id=identity.get("workspace_id"),
                     action="CREATE_COMPANY",
                     target_type="COMPANY",
                     target_id=str(company.id),
@@ -1308,7 +1318,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             context.set_code(grpc.StatusCode.PERMISSION_DENIED)
             return
 
-        user_company_id = str(identity.get("company_id", ""))
+        user_workspace_id = str(identity.get("workspace_id", ""))
 
         q = broadcaster.register()
         try:
@@ -1320,12 +1330,12 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
                     if event_type != "team":
                         continue
 
-                    evt, event_company_id, eid, ename = data
+                    evt, event_workspace_id, eid, ename = data
 
                     # Filter cross-tenant events if caller is an owner
                     if (
                         identity["role"] == "owner"
-                        and event_company_id != user_company_id
+                        and event_workspace_id != user_workspace_id
                     ):
                         continue
 
@@ -1352,7 +1362,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
         offset = request.offset if request.offset >= 0 else 0
 
         logs, total = await asyncio.to_thread(
-            self._list_audit_logs_db_sync, limit, offset, request.company_id
+            self._list_audit_logs_db_sync, limit, offset, request.workspace_id
         )
 
         logs_entries = []
@@ -1360,7 +1370,7 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             entry = company_pb2.AuditLogEntry(
                 id=str(log.id),
                 user_id=str(log.user_id),
-                company_id=str(log.company_id),
+                workspace_id=str(log.workspace_id),
                 action=log.action,
                 target_type=log.target_type,
                 target_id=log.target_id,
@@ -1376,11 +1386,11 @@ class CompanyService(company_pb2_grpc.CompanyServiceServicer):
             total=total,
         )
 
-    def _list_audit_logs_db_sync(self, limit, offset, company_id=None):
+    def _list_audit_logs_db_sync(self, limit, offset, workspace_id=None):
         with self.session_factory() as db:
             query = db.query(AuditLog)
-            if company_id:
-                query = query.filter(AuditLog.company_id == company_id)
+            if workspace_id:
+                query = query.filter(AuditLog.workspace_id == workspace_id)
 
             total = query.count()
             logs = (

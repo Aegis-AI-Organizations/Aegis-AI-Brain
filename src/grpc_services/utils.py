@@ -32,13 +32,13 @@ def get_identity(context, verified_only=True):
 
     metadata = dict(context.invocation_metadata())
     user_id = metadata.get("user-id")
-    company_id = metadata.get("company-id")
+    workspace_id = metadata.get("workspace-id")
     role = metadata.get("role")
 
-    if not user_id or not company_id:
+    if not user_id or not workspace_id:
         return None
 
-    return {"user_id": user_id, "company_id": company_id, "role": role}
+    return {"user_id": user_id, "workspace_id": workspace_id, "role": role}
 
 
 def with_identity(verified_only=True):

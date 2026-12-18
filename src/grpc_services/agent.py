@@ -251,10 +251,7 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                                         "bucket": MINIO_INGEST_BUCKET,
                                         "key": object_name,
                                         "agent_id": request.agent_id,
-                                        # Temporal dict key stays "company_id" here by
-                                        # design (Task 7): Worker-Ingest's IngestArgs
-                                        # struct must rename in the same deploy window.
-                                        "company_id": workspace_id,
+                                        "workspace_id": workspace_id,
                                     }
                                 ],
                                 id=workflow_id,

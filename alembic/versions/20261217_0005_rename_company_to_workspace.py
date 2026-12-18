@@ -52,7 +52,9 @@ _INDEXES = (
 
 def upgrade() -> None:
     op.rename_table("companies", "workspaces")
-    op.execute("ALTER TABLE workspaces RENAME CONSTRAINT companies_pkey TO workspaces_pkey")
+    op.execute(
+        "ALTER TABLE workspaces RENAME CONSTRAINT companies_pkey TO workspaces_pkey"
+    )
     op.execute(
         "ALTER TABLE workspaces RENAME CONSTRAINT companies_deployment_token_key "
         "TO workspaces_deployment_token_key"
@@ -102,5 +104,7 @@ def downgrade() -> None:
         "ALTER TABLE workspaces RENAME CONSTRAINT workspaces_deployment_token_key "
         "TO companies_deployment_token_key"
     )
-    op.execute("ALTER TABLE workspaces RENAME CONSTRAINT workspaces_pkey TO companies_pkey")
+    op.execute(
+        "ALTER TABLE workspaces RENAME CONSTRAINT workspaces_pkey TO companies_pkey"
+    )
     op.rename_table("workspaces", "companies")

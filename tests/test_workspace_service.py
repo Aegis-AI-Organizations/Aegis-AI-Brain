@@ -104,7 +104,9 @@ async def test_list_companies_superadmin_only(company_service, mock_db):
 @pytest.mark.asyncio
 async def test_list_companies_success(company_service, mock_db):
     owner = User(id=uuid.uuid4(), email="owner@test.com")
-    c1 = Workspace(id=uuid.uuid4(), name="C1", owner_id=owner.id, owner=owner, members=[])
+    c1 = Workspace(
+        id=uuid.uuid4(), name="C1", owner_id=owner.id, owner=owner, members=[]
+    )
     mock_db.query.return_value.options.return_value.all.return_value = [c1]
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:

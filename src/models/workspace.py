@@ -54,7 +54,9 @@ class Workspace(Base):
     )
 
     members: Mapped[List[User]] = relationship(
-        "User", primaryjoin="Workspace.id == User.workspace_id", back_populates="workspace"
+        "User",
+        primaryjoin="Workspace.id == User.workspace_id",
+        back_populates="workspace",
     )
     memberships: Mapped[List[WorkspaceMembership]] = relationship(
         "WorkspaceMembership", back_populates="workspace", cascade="all, delete-orphan"

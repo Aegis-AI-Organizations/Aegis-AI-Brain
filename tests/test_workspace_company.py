@@ -312,7 +312,9 @@ async def test_member_management_is_scoped_and_preserves_owner(workspace_db):
     finally:
         verified_identity.reset(owner_identity)
     with workspace_db() as db:
-        assert db.get(WorkspaceMembership, (uuid.UUID(owner_id), uuid.UUID(workspace_id)))
+        assert db.get(
+            WorkspaceMembership, (uuid.UUID(owner_id), uuid.UUID(workspace_id))
+        )
         assert (
             db.get(WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(workspace_id)))
             is None

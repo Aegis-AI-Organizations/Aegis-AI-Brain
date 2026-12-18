@@ -49,7 +49,9 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
                 context.set_code(grpc.StatusCode.PERMISSION_DENIED)
                 return billing_pb2.GetBalanceResponse()
 
-        balance = await asyncio.to_thread(self._get_balance_db_sync, request.workspace_id)
+        balance = await asyncio.to_thread(
+            self._get_balance_db_sync, request.workspace_id
+        )
         if balance is None:
             context.set_code(grpc.StatusCode.NOT_FOUND)
             context.set_details("Company not found")
@@ -61,7 +63,9 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
 
     def _get_ledger_db_sync(self, workspace_id: str, limit: int, offset: int):
         with self.session_factory() as db:
-            query = db.query(TokenLedger).filter(TokenLedger.workspace_id == workspace_id)
+            query = db.query(TokenLedger).filter(
+                TokenLedger.workspace_id == workspace_id
+            )
             total = query.count()
             entries = (
                 query.order_by(TokenLedger.created_at.desc())
@@ -205,7 +209,9 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
         )
 
         # 2. Get current balance
-        balance = await asyncio.to_thread(self._get_balance_db_sync, request.workspace_id)
+        balance = await asyncio.to_thread(
+            self._get_balance_db_sync, request.workspace_id
+        )
         if balance is None:
             context.set_code(grpc.StatusCode.NOT_FOUND)
             return billing_pb2.PreFlightCheckResponse()

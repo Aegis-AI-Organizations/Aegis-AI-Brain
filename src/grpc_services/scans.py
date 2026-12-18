@@ -67,7 +67,9 @@ class ScanService(scan_pb2_grpc.ScanServiceServicer):
         finally:
             conn.close()
 
-    async def _resolve_workload_count(self, target_image: str, workspace_id: str) -> int:
+    async def _resolve_workload_count(
+        self, target_image: str, workspace_id: str
+    ) -> int:
         target_ids = _parse_topology_target_ids(target_image)
         if target_ids is None:
             return 1

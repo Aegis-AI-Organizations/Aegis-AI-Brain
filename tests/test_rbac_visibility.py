@@ -102,7 +102,10 @@ async def test_list_users_owner_visibility(company_service, mock_db):
         }
 
         # x-action: list-users, x-company-id matches owner's
-        metadata = (("x-action", "list-users"), ("x-workspace-id", str(owner_company_id)))
+        metadata = (
+            ("x-action", "list-users"),
+            ("x-workspace-id", str(owner_company_id)),
+        )
         request = company_pb2.ListCompaniesRequest()
         context = MagicMock()
         context.invocation_metadata.return_value = metadata

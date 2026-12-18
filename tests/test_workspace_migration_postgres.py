@@ -127,7 +127,8 @@ def test_workspace_migration_preserves_resources_and_backfills_members():
             )
             assert (
                 connection.execute(
-                    sa.text("SELECT workspace_id FROM agents WHERE id=:id"), {"id": agent}
+                    sa.text("SELECT workspace_id FROM agents WHERE id=:id"),
+                    {"id": agent},
                 ).scalar_one()
                 == company
             )

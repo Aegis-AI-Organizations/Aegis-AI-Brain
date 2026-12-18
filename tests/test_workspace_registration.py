@@ -64,7 +64,10 @@ def test_registration_creates_one_private_workspace_and_one_credit(registration_
         assert verify_password("strong-password-123", user.password_hash)
         assert user.is_active and user.role == UserRole.owner
         assert (
-            user.workspace_id == company.id == membership.workspace_id == ledger.workspace_id
+            user.workspace_id
+            == company.id
+            == membership.workspace_id
+            == ledger.workspace_id
         )
         assert company.owner_id == user.id == membership.user_id
         assert company.visibility == "private"
@@ -142,9 +145,9 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
         auth_pb2.LoginRequest(email="solo@example.com", password="strong-password-123")
     )
     assert code.name == "SUCCESS"
-    assert jwt.decode(login[0], JWT_SECRET, algorithms=["HS256"])["workspace_id"] == str(
-        second_id
-    )
+    assert jwt.decode(login[0], JWT_SECRET, algorithms=["HS256"])[
+        "workspace_id"
+    ] == str(second_id)
     renewed, code = service._refresh_db_sync(refresh_token)
     assert code.name == "SUCCESS"
     assert jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["role"] == "viewer"
@@ -221,7 +224,11 @@ async def test_get_me_reports_workspace_from_access_token(registration_db):
         shared_id = str(shared.id)
     service._switch_workspace_db_sync(claims["sub"], shared_id)
     identity_token = verified_identity.set(
-        {"user_id": claims["sub"], "workspace_id": claims["workspace_id"], "role": "owner"}
+        {
+            "user_id": claims["sub"],
+            "workspace_id": claims["workspace_id"],
+            "role": "owner",
+        }
     )
     try:
         response = await service.GetMe(auth_pb2.GetMeRequest(), MagicMock())

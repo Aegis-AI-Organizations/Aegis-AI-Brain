@@ -23,5 +23,7 @@ async def refund_scan_tokens(scan_id: str, workspace_id: str, amount: int) -> st
     )
     if error:
         raise Exception(f"Failed to refund tokens for scan {scan_id}: {error}")
-    logger.info(f"Refunded {amount} tokens to company {workspace_id} for scan {scan_id}")
+    logger.info(
+        f"Refunded {amount} tokens to company {workspace_id} for scan {scan_id}"
+    )
     return f"Refunded {amount} tokens to company {workspace_id} for scan {scan_id} (balance={balance})"

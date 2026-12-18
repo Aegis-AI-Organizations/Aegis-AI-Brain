@@ -455,7 +455,9 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             return None, grpc.StatusCode.INVALID_ARGUMENT, "Missing workspace_id"
         return target_workspace_id, None, None
 
-    def _resolve_user_management_workspace_id(self, request_workspace_id: str, identity):
+    def _resolve_user_management_workspace_id(
+        self, request_workspace_id: str, identity
+    ):
         role = identity["role"]
         allowed_roles = ["superadmin", "admin", "owner"]
         if role not in allowed_roles:
@@ -584,7 +586,9 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 owner.workspace_id = new_company.id
                 db.add(
                     WorkspaceMembership(
-                        user_id=owner.id, workspace_id=new_company.id, role=UserRole.owner
+                        user_id=owner.id,
+                        workspace_id=new_company.id,
+                        role=UserRole.owner,
                     )
                 )
 
@@ -851,7 +855,9 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                     WorkspaceMembership, WorkspaceMembership.user_id == User.id
                 )
                 if workspace_id:
-                    query = query.filter(WorkspaceMembership.workspace_id == workspace_id)
+                    query = query.filter(
+                        WorkspaceMembership.workspace_id == workspace_id
+                    )
                 if search_query:
                     query = query.filter(
                         (User.name.ilike(f"%{search_query}%"))
@@ -1116,8 +1122,10 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             return company_pb2.CreateCompanyResponse(id=summary.id, name=summary.name)
 
         if action in {"update-user-role", "deactivate-user", "set-user-active"}:
-            workspace_id, status_code, details = self._resolve_user_management_workspace_id(
-                metadata.get("x-workspace-id", ""), identity
+            workspace_id, status_code, details = (
+                self._resolve_user_management_workspace_id(
+                    metadata.get("x-workspace-id", ""), identity
+                )
             )
             if status_code:
                 context.set_code(status_code)
@@ -1198,8 +1206,10 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
 
         if action == "create-user":
             # Hijack for user creation
-            workspace_id, status_code, details = self._resolve_user_management_workspace_id(
-                metadata.get("x-workspace-id", ""), identity
+            workspace_id, status_code, details = (
+                self._resolve_user_management_workspace_id(
+                    metadata.get("x-workspace-id", ""), identity
+                )
             )
             if status_code:
                 context.set_code(status_code)

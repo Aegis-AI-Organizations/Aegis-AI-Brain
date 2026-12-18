@@ -221,7 +221,10 @@ async def test_setup_password_success(auth_service, mock_db):
     mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = invitation
     mock_db.query.return_value.filter.return_value.all.return_value = [
         WorkspaceMembership(
-            user_id=user.id, workspace_id=company.id, role=UserRole.owner, workspace=company
+            user_id=user.id,
+            workspace_id=company.id,
+            role=UserRole.owner,
+            workspace=company,
         )
     ]
 

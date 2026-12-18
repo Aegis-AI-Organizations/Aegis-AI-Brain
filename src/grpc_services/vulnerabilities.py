@@ -79,7 +79,9 @@ class VulnerabilityService(vulnerability_pb2_grpc.VulnerabilityServiceServicer):
                 grpc.StatusCode.UNAUTHENTICATED, "Authentication required"
             )
 
-        rows = await asyncio.to_thread(self._get_vulns_db, request.scan_id, workspace_id)
+        rows = await asyncio.to_thread(
+            self._get_vulns_db, request.scan_id, workspace_id
+        )
         vulns = []
         for row in rows:
             (

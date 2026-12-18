@@ -42,9 +42,7 @@ def _auth_header() -> str:
 
 
 def _execute(cypher: str, parameters: dict | None = None) -> list[list]:
-    payload = {
-        "statements": [{"statement": cypher, "parameters": parameters or {}}]
-    }
+    payload = {"statements": [{"statement": cypher, "parameters": parameters or {}}]}
     req = request.Request(
         f"{NEO4J_URL.rstrip('/')}/db/{NEO4J_DATABASE}/tx/commit",
         data=json.dumps(payload).encode("utf-8"),
@@ -60,7 +58,9 @@ def _execute(cypher: str, parameters: dict | None = None) -> list[list]:
             body = json.loads(response.read().decode("utf-8"))
     except error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Neo4j query failed with HTTP {exc.code}: {detail}") from exc
+        raise RuntimeError(
+            f"Neo4j query failed with HTTP {exc.code}: {detail}"
+        ) from exc
 
     if body.get("errors"):
         messages = [

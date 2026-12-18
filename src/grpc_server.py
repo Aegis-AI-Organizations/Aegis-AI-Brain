@@ -22,7 +22,7 @@ from grpc_services.auth import AuthService
 from grpc_services.ping import PingService
 from grpc_services.scans import ScanService
 from grpc_services.vulnerabilities import VulnerabilityService
-from grpc_services.company import CompanyService
+from grpc_services.workspace import WorkspaceService
 from grpc_services.billing import BillingService
 from grpc_services.agent import AgentService
 from grpc_services.internal_auth import InternalAuthService
@@ -59,8 +59,8 @@ async def serve(port: str, temporal_client=None):
     vulnerability_pb2_grpc.add_VulnerabilityServiceServicer_to_server(
         VulnerabilityService(), server
     )
-    company_pb2_grpc.add_CompanyServiceServicer_to_server(
-        CompanyService(email_service=email_service), server
+    company_pb2_grpc.add_WorkspaceServiceServicer_to_server(
+        WorkspaceService(email_service=email_service), server
     )
     billing_pb2_grpc.add_BillingServiceServicer_to_server(BillingService(), server)
     agent_pb2_grpc.add_AgentServiceServicer_to_server(

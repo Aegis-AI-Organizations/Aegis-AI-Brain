@@ -81,6 +81,7 @@ NEO4J_DATABASE = os.getenv("NEO4J_DATABASE", "neo4j")
 ONBOARDING_EMAIL_ENABLED = (
     os.getenv("ONBOARDING_EMAIL_ENABLED", "false").lower() == "true"
 )
+PASSWORD_RESET_TTL_HOURS = int(os.getenv("PASSWORD_RESET_TTL_HOURS", "1"))
 SMTP_HOST = os.getenv("SMTP_HOST", "localhost")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "1025"))
 SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")

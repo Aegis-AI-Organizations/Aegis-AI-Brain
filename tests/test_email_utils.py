@@ -9,12 +9,64 @@ from services.email_service import (
     create_email_service,
 )
 from utils.email_utils import (
+    build_reset_password_url,
     build_setup_password_url,
     render_access_renewal_email,
     render_onboarding_invitation_email,
+    render_password_reset_email,
     send_access_renewal_email,
     send_onboarding_invitation_email,
+    send_password_reset_email,
 )
+
+
+def test_render_password_reset_email_contains_reset_link():
+    subject, html_body, text_body = render_password_reset_email(
+        user_name="User",
+        workspace_name="Acme",
+        reset_token="reset_token",
+    )
+    url = build_reset_password_url("reset_token")
+
+    assert "Réinitialis" in subject
+    assert url in text_body
+    assert "reset-password?token=reset_token" in html_body
+    assert "Réinitialiser mon mot de passe" in html_body
+
+
+def test_send_password_reset_email_disabled():
+    fake_service = MagicMock()
+
+    with patch("utils.email_utils.ONBOARDING_EMAIL_ENABLED", False):
+        sent = send_password_reset_email(
+            user_email="user@test.com",
+            user_name="User",
+            workspace_name="Acme",
+            reset_token="reset_token",
+            email_service=fake_service,
+        )
+
+    assert sent is False
+    fake_service.send_email.assert_not_called()
+
+
+def test_send_password_reset_email_uses_injected_service():
+    fake_service = MagicMock()
+
+    with patch("utils.email_utils.ONBOARDING_EMAIL_ENABLED", True):
+        sent = send_password_reset_email(
+            user_email="user@test.com",
+            user_name="User",
+            workspace_name="Acme",
+            reset_token="reset_token",
+            email_service=fake_service,
+        )
+
+    assert sent is True
+    fake_service.send_email.assert_called_once()
+    call = fake_service.send_email.call_args.kwargs
+    assert call["to"] == "user@test.com"
+    assert "reset-password?token=reset_token" in call["text_body"]
 
 
 def test_build_setup_password_url():

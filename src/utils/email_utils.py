@@ -37,6 +37,10 @@ def build_setup_password_url(invitation_token: str) -> str:
     return build_register_url(invitation_token)
 
 
+def build_reset_password_url(reset_token: str) -> str:
+    return _build_action_url("/reset-password", reset_token)
+
+
 def _build_email_parts(
     *,
     recipient_name: str,
@@ -322,6 +326,36 @@ def render_access_renewal_email(
     return "Renouvelez votre accès Aegis AI", html_body, text_body
 
 
+def render_password_reset_email(
+    *,
+    user_name: str,
+    workspace_name: str,
+    reset_token: str,
+) -> tuple[str, str, str]:
+    action_url = build_reset_password_url(reset_token)
+    intro_sentence = (
+        f"Vous avez demandé à réinitialiser votre mot de passe pour {workspace_name}."
+    )
+    body_sentence = "Cliquez sur le bouton ci-dessous pour choisir un nouveau mot de passe."
+    security_note = (
+        "Ce lien est temporaire, à usage unique, et expire dans 1 heure. "
+        "Si vous n'êtes pas à l'origine de cette demande, ignorez cet email."
+    )
+    text_body, html_body = _build_email_parts(
+        recipient_name=user_name,
+        company_name=workspace_name,
+        action_url=action_url,
+        action_label="Réinitialiser mon mot de passe",
+        eyebrow="Réinitialisation",
+        headline="Réinitialisez votre mot de passe",
+        subheadline="Une demande de réinitialisation de mot de passe a été reçue pour votre compte.",
+        intro_sentence=intro_sentence,
+        body_sentence=body_sentence,
+        security_note=security_note,
+    )
+    return "Réinitialisez votre mot de passe Aegis AI", html_body, text_body
+
+
 def send_onboarding_invitation_email(
     *,
     owner_email: str,
@@ -423,4 +457,38 @@ def send_access_renewal_email(
         return False
 
     logger.info("Access renewal email sent to %s", owner_email)
+    return True
+
+
+def send_password_reset_email(
+    *,
+    user_email: str,
+    user_name: str,
+    workspace_name: str,
+    reset_token: str,
+    email_service: EmailService | None = None,
+) -> bool:
+    if not ONBOARDING_EMAIL_ENABLED:
+        logger.info("Onboarding email disabled; skipping password reset email")
+        return False
+
+    subject, html_body, text_body = render_password_reset_email(
+        user_name=user_name,
+        workspace_name=workspace_name,
+        reset_token=reset_token,
+    )
+
+    service = email_service or create_email_service()
+    try:
+        service.send_email(
+            to=user_email,
+            subject=subject,
+            html_body=html_body,
+            text_body=text_body,
+        )
+    except Exception:
+        logger.exception("Failed to send password reset email to %s", user_email)
+        return False
+
+    logger.info("Password reset email sent to %s", user_email)
     return True

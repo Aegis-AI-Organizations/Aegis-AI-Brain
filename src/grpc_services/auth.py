@@ -386,6 +386,65 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             logger.exception("ForgotPassword failed")
         return auth_pb2.ForgotPasswordResponse()
 
+    def _reset_password_db_sync(self, token: str, new_password: str) -> AuthErrorCode:
+        with self.session_factory() as db:
+            reset_token = (
+                db.query(PasswordResetToken)
+                .options(joinedload(PasswordResetToken.user))
+                .filter(PasswordResetToken.token_hash == hash_token(token))
+                .first()
+            )
+            if not reset_token or reset_token.is_used or reset_token.is_expired:
+                return AuthErrorCode.INVALID_TOKEN
+
+            # Re-check at consumption time; same code so account state never leaks.
+            user = reset_token.user
+            if (
+                not user
+                or not user.is_active
+                or user.activation_status != UserActivationStatus.active
+            ):
+                return AuthErrorCode.INVALID_TOKEN
+
+            try:
+                user.password_hash = hash_password(new_password)
+                reset_token.used_at = datetime.now(timezone.utc)
+                # A stolen-password session must not survive a reset.
+                db.query(RefreshToken).filter(
+                    RefreshToken.user_id == user.id,
+                    RefreshToken.revoked == False,  # noqa: E712
+                ).update({"revoked": True})
+                db.commit()
+                return AuthErrorCode.SUCCESS
+            except Exception:
+                db.rollback()
+                logger.exception("Database error during reset-password")
+                return AuthErrorCode.DB_ERROR
+
+    async def ResetPassword(
+        self, request: auth_pb2.ResetPasswordRequest, context
+    ) -> auth_pb2.ResetPasswordResponse:
+        """Consumes a one-time reset token, sets the password, revokes sessions."""
+        try:
+            code = await asyncio.to_thread(
+                self._reset_password_db_sync, request.token, request.new_password
+            )
+        except Exception:
+            logger.exception("Unexpected error in ResetPassword RPC")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.ResetPasswordResponse(success=False)
+
+        if code == AuthErrorCode.SUCCESS:
+            return auth_pb2.ResetPasswordResponse(success=True)
+        if code == AuthErrorCode.INVALID_TOKEN:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Invalid or expired reset token")
+        else:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+        return auth_pb2.ResetPasswordResponse(success=False)
+
     def _on_email_task_done(self, task: "asyncio.Task") -> None:
         self._background_tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:

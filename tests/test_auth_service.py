@@ -500,3 +500,225 @@ async def test_forgot_password_does_not_wait_on_email_send(auth_service, mock_db
         assert response == auth_pb2.ForgotPasswordResponse()
         # Let the slow background send finish so nothing leaks into other tests.
         await _drain_background_tasks()
+
+
+# --- ResetPassword -----------------------------------------------------------
+
+INVALID_RESET_DETAILS = "Invalid or expired reset token"
+
+
+@pytest.fixture
+def reset_db():
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from models import Base
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(connection, _):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    Base.metadata.create_all(engine)
+    yield sessionmaker(engine, expire_on_commit=False)
+    engine.dispose()
+
+
+def _seed_reset(factory, raw_token="reset-tok", *, used=False, expired=False, active=True):
+    """Persist an active user, a reset token and one non-revoked refresh token."""
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        ws = Workspace(id=uuid.uuid4(), name="Acme Corp")
+        user = User(
+            id=uuid.uuid4(),
+            workspace=ws,
+            workspace_id=ws.id,
+            name="Jane",
+            email="jane@example.com",
+            password_hash=hash_password("old-password"),
+            role=UserRole.owner,
+            is_active=active,
+            activation_status=UserActivationStatus.active,
+        )
+        db.add(user)
+        db.flush()
+        db.add(
+            PasswordResetToken(
+                user_id=user.id,
+                token_hash=hash_token(raw_token),
+                expires_at=now + (timedelta(hours=-1) if expired else timedelta(hours=1)),
+                used_at=now if used else None,
+            )
+        )
+        db.add(
+            RefreshToken(
+                user_id=user.id,
+                token_hash=hash_token("refresh-1"),
+                expires_at=now + timedelta(days=1),
+                revoked=False,
+            )
+        )
+        db.commit()
+        return user.id
+
+
+def _reset_state(factory, user_id):
+    with factory() as db:
+        user = db.get(User, user_id)
+        tok = db.query(PasswordResetToken).filter_by(user_id=user_id).one()
+        refresh = db.query(RefreshToken).filter_by(user_id=user_id).one()
+        return user.password_hash, tok.used_at, refresh.revoked
+
+
+@pytest.mark.asyncio
+async def test_reset_password_success(auth_service, reset_db):
+    auth_service._session_factory = reset_db
+    user_id = _seed_reset(reset_db)
+    context = MagicMock()
+
+    response = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="reset-tok", new_password="NewPassw0rd!"),
+        context,
+    )
+
+    pw_hash, used_at, revoked = _reset_state(reset_db, user_id)
+    assert response.success is True
+    assert verify_password("NewPassw0rd!", pw_hash)
+    assert used_at is not None
+    assert revoked is True  # real RefreshToken row bulk-revoked
+    context.set_code.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reset_password_token_cannot_be_reused(auth_service, reset_db):
+    auth_service._session_factory = reset_db
+    user_id = _seed_reset(reset_db)
+
+    first = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="reset-tok", new_password="NewPassw0rd!"),
+        MagicMock(),
+    )
+    assert first.success is True
+
+    context = MagicMock()
+    second = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="reset-tok", new_password="Attacker123!"),
+        context,
+    )
+
+    pw_hash, _, _ = _reset_state(reset_db, user_id)
+    assert second.success is False
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    context.set_details.assert_called_with(INVALID_RESET_DETAILS)
+    assert verify_password("NewPassw0rd!", pw_hash)
+    assert not verify_password("Attacker123!", pw_hash)
+
+
+@pytest.mark.asyncio
+async def test_reset_password_inactive_user_at_consumption(auth_service, reset_db):
+    auth_service._session_factory = reset_db
+    user_id = _seed_reset(reset_db)
+    # Deactivated after the token was issued.
+    with reset_db() as db:
+        db.get(User, user_id).is_active = False
+        db.commit()
+    context = MagicMock()
+
+    response = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="reset-tok", new_password="NewPassw0rd!"),
+        context,
+    )
+
+    pw_hash, used_at, revoked = _reset_state(reset_db, user_id)
+    assert response.success is False
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    context.set_details.assert_called_with(INVALID_RESET_DETAILS)
+    assert verify_password("old-password", pw_hash)  # password_hash unchanged
+    assert used_at is None
+    assert revoked is False
+
+
+@pytest.mark.asyncio
+async def test_reset_password_non_active_status_at_consumption(auth_service, reset_db):
+    auth_service._session_factory = reset_db
+    user_id = _seed_reset(reset_db)
+    with reset_db() as db:
+        db.get(User, user_id).activation_status = UserActivationStatus.pending_activation
+        db.commit()
+    context = MagicMock()
+
+    response = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="reset-tok", new_password="NewPassw0rd!"),
+        context,
+    )
+
+    pw_hash, _, _ = _reset_state(reset_db, user_id)
+    assert response.success is False
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    context.set_details.assert_called_with(INVALID_RESET_DETAILS)
+    assert verify_password("old-password", pw_hash)
+
+
+@pytest.mark.asyncio
+async def test_reset_password_invalid_or_missing_token(auth_service, mock_db):
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = None
+    context = MagicMock()
+
+    response = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="missing", new_password="NewPassw0rd!"),
+        context,
+    )
+
+    assert response.success is False
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    context.set_details.assert_called_with(INVALID_RESET_DETAILS)
+
+
+@pytest.mark.asyncio
+async def test_reset_password_used_token(auth_service, mock_db):
+    user = _active_user()
+    token = PasswordResetToken(
+        user=user,
+        token_hash=hash_token("used"),
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        used_at=datetime.now(timezone.utc),
+    )
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = token
+    old_hash = user.password_hash
+    context = MagicMock()
+
+    response = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="used", new_password="NewPassw0rd!"),
+        context,
+    )
+
+    assert response.success is False
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    context.set_details.assert_called_with(INVALID_RESET_DETAILS)
+    assert user.password_hash == old_hash
+
+
+@pytest.mark.asyncio
+async def test_reset_password_expired_token(auth_service, mock_db):
+    user = _active_user()
+    token = PasswordResetToken(
+        user=user,
+        token_hash=hash_token("expired"),
+        expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = token
+    old_hash = user.password_hash
+    context = MagicMock()
+
+    response = await auth_service.ResetPassword(
+        auth_pb2.ResetPasswordRequest(token="expired", new_password="NewPassw0rd!"),
+        context,
+    )
+
+    assert response.success is False
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    context.set_details.assert_called_with(INVALID_RESET_DETAILS)
+    assert user.password_hash == old_hash

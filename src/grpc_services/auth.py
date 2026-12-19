@@ -7,21 +7,25 @@ from datetime import datetime, timedelta, timezone
 import asyncio
 import grpc
 import jwt
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 import aegis.v2.auth_pb2 as auth_pb2
 import aegis.v2.auth_pb2_grpc as auth_pb2_grpc
-from config.config import JWT_SECRET
+from config.config import JWT_SECRET, PASSWORD_RESET_TTL_HOURS
 from config.db import get_session_factory
 from sqlalchemy.orm import joinedload
 from models.onboarding_invitation import OnboardingInvitation
 from models.workspace import Workspace
 from models.token_ledger import TokenLedger
 from models.refresh_token import RefreshToken
+from models.password_reset_token import PasswordResetToken
 from models.user import User, UserActivationStatus, UserRole
 from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import verify_password, hash_password
-from utils.token_utils import generate_agent_token, hash_token
+from utils.token_utils import generate_agent_token, generate_opaque_token, hash_token
+from utils.email_utils import send_password_reset_email
+from services.email_service import EmailService, create_email_service
 from grpc_services.utils import with_identity
 
 logger = logging.getLogger(__name__)
@@ -44,8 +48,10 @@ class AuthErrorCode(enum.Enum):
 class AuthService(auth_pb2_grpc.AuthServiceServicer):
     """AuthService handles user login, token refresh, and logout."""
 
-    def __init__(self):
+    def __init__(self, email_service: EmailService | None = None):
         self._session_factory = None
+        self.email_service = email_service or create_email_service()
+        self._background_tasks: set[asyncio.Task] = set()
 
     @property
     def session_factory(self):
@@ -303,6 +309,150 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     "Database error during setup-password for user ID: %s", user.id
                 )
                 return None, AuthErrorCode.DB_ERROR
+
+    def _forgot_password_db_sync(self, email: str) -> tuple[str, str, str, str] | None:
+        """DB work for ForgotPassword; returns email data, or None if no email."""
+        with self.session_factory() as db:
+            user = (
+                db.query(User)
+                .options(joinedload(User.workspace))
+                .filter(func.lower(User.email) == email.strip().lower())
+                .first()
+            )
+            if (
+                not user
+                or not user.is_active
+                or user.activation_status != UserActivationStatus.active
+            ):
+                return None
+
+            try:
+                now = datetime.now(timezone.utc)
+                prior_tokens = (
+                    db.query(PasswordResetToken)
+                    .filter(
+                        PasswordResetToken.user_id == user.id,
+                        PasswordResetToken.used_at.is_(None),
+                    )
+                    .all()
+                )
+                for prior in prior_tokens:
+                    prior.used_at = now
+
+                token = generate_opaque_token()
+                db.add(
+                    PasswordResetToken(
+                        user_id=user.id,
+                        token_hash=hash_token(token),
+                        expires_at=now + timedelta(hours=PASSWORD_RESET_TTL_HOURS),
+                    )
+                )
+                workspace_name = user.workspace.name if user.workspace else ""
+                user_email, user_name = user.email, user.name or ""
+                db.commit()
+                return user_email, user_name, workspace_name, token
+            except Exception:
+                db.rollback()
+                logger.exception("Database error during forgot-password")
+                return None
+
+    async def ForgotPassword(
+        self, request: auth_pb2.ForgotPasswordRequest, context
+    ) -> auth_pb2.ForgotPasswordResponse:
+        """Always succeeds identically; never reveals whether the email exists.
+
+        All DB and email work runs in a fire-and-forget background task, so the
+        response path does no I/O and its timing cannot reveal whether an
+        account exists.
+        """
+        task = asyncio.create_task(self._forgot_password_background(request.email))
+        # Keep a strong ref so the task isn't garbage-collected mid-flight.
+        self._background_tasks.add(task)
+        task.add_done_callback(self._on_email_task_done)
+        return auth_pb2.ForgotPasswordResponse()
+
+    async def _forgot_password_background(self, email: str) -> None:
+        """All DB and email-provider work for ForgotPassword, off the response path."""
+        try:
+            email_data = await asyncio.to_thread(self._forgot_password_db_sync, email)
+            if email_data is not None:
+                user_email, user_name, workspace_name, token = email_data
+                await asyncio.to_thread(
+                    send_password_reset_email,
+                    user_email=user_email,
+                    user_name=user_name,
+                    workspace_name=workspace_name,
+                    reset_token=token,
+                    email_service=self.email_service,
+                )
+        except Exception:
+            logger.exception("ForgotPassword background task failed")
+
+    def _reset_password_db_sync(self, token: str, new_password: str) -> AuthErrorCode:
+        with self.session_factory() as db:
+            reset_token = (
+                db.query(PasswordResetToken)
+                .options(joinedload(PasswordResetToken.user))
+                .filter(PasswordResetToken.token_hash == hash_token(token))
+                .first()
+            )
+            if not reset_token or reset_token.is_used or reset_token.is_expired:
+                return AuthErrorCode.INVALID_TOKEN
+
+            # Re-check at consumption time; same code so account state never leaks.
+            user = reset_token.user
+            if (
+                not user
+                or not user.is_active
+                or user.activation_status != UserActivationStatus.active
+            ):
+                return AuthErrorCode.INVALID_TOKEN
+
+            try:
+                user.password_hash = hash_password(new_password)
+                reset_token.used_at = datetime.now(timezone.utc)
+                # A stolen-password session must not survive a reset.
+                db.query(RefreshToken).filter(
+                    RefreshToken.user_id == user.id,
+                    RefreshToken.revoked == False,  # noqa: E712
+                ).update({"revoked": True})
+                db.commit()
+                return AuthErrorCode.SUCCESS
+            except Exception:
+                db.rollback()
+                logger.exception("Database error during reset-password")
+                return AuthErrorCode.DB_ERROR
+
+    async def ResetPassword(
+        self, request: auth_pb2.ResetPasswordRequest, context
+    ) -> auth_pb2.ResetPasswordResponse:
+        """Consumes a one-time reset token, sets the password, revokes sessions."""
+        try:
+            code = await asyncio.to_thread(
+                self._reset_password_db_sync, request.token, request.new_password
+            )
+        except Exception:
+            logger.exception("Unexpected error in ResetPassword RPC")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.ResetPasswordResponse(success=False)
+
+        if code == AuthErrorCode.SUCCESS:
+            return auth_pb2.ResetPasswordResponse(success=True)
+        if code == AuthErrorCode.INVALID_TOKEN:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Invalid or expired reset token")
+        else:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+        return auth_pb2.ResetPasswordResponse(success=False)
+
+    def _on_email_task_done(self, task: "asyncio.Task") -> None:
+        self._background_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error(
+                "Password reset background task failed", exc_info=task.exception()
+            )
 
     async def SetupPassword(
         self, request: auth_pb2.SetupPasswordRequest, context

@@ -12,6 +12,7 @@ from models.base import Base
 if TYPE_CHECKING:
     from models.workspace import Workspace
     from models.onboarding_invitation import OnboardingInvitation
+    from models.password_reset_token import PasswordResetToken
     from models.refresh_token import RefreshToken
     from models.workspace_membership import WorkspaceMembership
 
@@ -88,6 +89,9 @@ class User(Base):
         "OnboardingInvitation",
         back_populates="user",
         cascade="all, delete-orphan",
+    )
+    password_reset_tokens: Mapped[List[PasswordResetToken]] = relationship(
+        "PasswordResetToken", back_populates="user", cascade="all, delete-orphan"
     )
 
     def __repr__(self) -> str:

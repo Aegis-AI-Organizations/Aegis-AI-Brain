@@ -6,6 +6,7 @@ from models.license import License
 from models.scan import Scan, Vulnerability, Evidence
 from models.audit_log import AuditLog
 from models.onboarding_invitation import OnboardingInvitation
+from models.password_reset_token import PasswordResetToken
 from models.token_ledger import TokenLedger
 from models.agent import Agent
 from models.workspace_membership import WorkspaceMembership
@@ -24,6 +25,7 @@ __all__ = [
     "Evidence",
     "AuditLog",
     "OnboardingInvitation",
+    "PasswordResetToken",
     "TokenLedger",
     "Agent",
     "WorkspaceMembership",

@@ -11,17 +11,20 @@ from sqlalchemy.exc import IntegrityError
 
 import aegis.v2.auth_pb2 as auth_pb2
 import aegis.v2.auth_pb2_grpc as auth_pb2_grpc
-from config.config import JWT_SECRET
+from config.config import JWT_SECRET, PASSWORD_RESET_TTL_HOURS
 from config.db import get_session_factory
 from sqlalchemy.orm import joinedload
 from models.onboarding_invitation import OnboardingInvitation
 from models.workspace import Workspace
 from models.token_ledger import TokenLedger
 from models.refresh_token import RefreshToken
+from models.password_reset_token import PasswordResetToken
 from models.user import User, UserActivationStatus, UserRole
 from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import verify_password, hash_password
-from utils.token_utils import generate_agent_token, hash_token
+from utils.token_utils import generate_agent_token, generate_opaque_token, hash_token
+from utils.email_utils import send_password_reset_email
+from services.email_service import EmailService, create_email_service
 from grpc_services.utils import with_identity
 
 logger = logging.getLogger(__name__)
@@ -44,8 +47,10 @@ class AuthErrorCode(enum.Enum):
 class AuthService(auth_pb2_grpc.AuthServiceServicer):
     """AuthService handles user login, token refresh, and logout."""
 
-    def __init__(self):
+    def __init__(self, email_service: EmailService | None = None):
         self._session_factory = None
+        self.email_service = email_service or create_email_service()
+        self._background_tasks: set[asyncio.Task] = set()
 
     @property
     def session_factory(self):
@@ -303,6 +308,88 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     "Database error during setup-password for user ID: %s", user.id
                 )
                 return None, AuthErrorCode.DB_ERROR
+
+    def _forgot_password_db_sync(self, email: str) -> tuple[str, str, str, str] | None:
+        """DB work for ForgotPassword; returns email data, or None if no email."""
+        with self.session_factory() as db:
+            user = (
+                db.query(User)
+                .options(joinedload(User.workspace))
+                .filter(User.email == email.strip().lower())
+                .first()
+            )
+            if (
+                not user
+                or not user.is_active
+                or user.activation_status != UserActivationStatus.active
+            ):
+                return None
+
+            try:
+                now = datetime.now(timezone.utc)
+                prior_tokens = (
+                    db.query(PasswordResetToken)
+                    .filter(
+                        PasswordResetToken.user_id == user.id,
+                        PasswordResetToken.used_at.is_(None),
+                    )
+                    .all()
+                )
+                for prior in prior_tokens:
+                    prior.used_at = now
+
+                token = generate_opaque_token()
+                db.add(
+                    PasswordResetToken(
+                        user_id=user.id,
+                        token_hash=hash_token(token),
+                        expires_at=now + timedelta(hours=PASSWORD_RESET_TTL_HOURS),
+                    )
+                )
+                workspace_name = user.workspace.name if user.workspace else ""
+                user_email, user_name = user.email, user.name or ""
+                db.commit()
+                return user_email, user_name, workspace_name, token
+            except Exception:
+                db.rollback()
+                logger.exception("Database error during forgot-password")
+                return None
+
+    async def ForgotPassword(
+        self, request: auth_pb2.ForgotPasswordRequest, context
+    ) -> auth_pb2.ForgotPasswordResponse:
+        """Always succeeds identically; never reveals whether the email exists.
+
+        The email send is a fire-and-forget background task so response timing
+        does not depend on whether an email was sent.
+        """
+        try:
+            email_data = await asyncio.to_thread(
+                self._forgot_password_db_sync, request.email
+            )
+            if email_data is not None:
+                user_email, user_name, workspace_name, token = email_data
+                task = asyncio.create_task(
+                    asyncio.to_thread(
+                        send_password_reset_email,
+                        user_email=user_email,
+                        user_name=user_name,
+                        workspace_name=workspace_name,
+                        reset_token=token,
+                        email_service=self.email_service,
+                    )
+                )
+                # Keep a strong ref so the task isn't garbage-collected mid-flight.
+                self._background_tasks.add(task)
+                task.add_done_callback(self._on_email_task_done)
+        except Exception:
+            logger.exception("ForgotPassword failed")
+        return auth_pb2.ForgotPasswordResponse()
+
+    def _on_email_task_done(self, task: "asyncio.Task") -> None:
+        self._background_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("Password reset email failed", exc_info=task.exception())
 
     async def SetupPassword(
         self, request: auth_pb2.SetupPasswordRequest, context

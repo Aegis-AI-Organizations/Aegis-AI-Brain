@@ -1,3 +1,5 @@
+import asyncio
+import time
 import pytest
 from unittest.mock import MagicMock, patch
 import grpc
@@ -12,6 +14,7 @@ from models.workspace import Workspace
 from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserActivationStatus, UserRole
 from models.refresh_token import RefreshToken
+from models.password_reset_token import PasswordResetToken
 from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import hash_password, verify_password
 from utils.token_utils import hash_token
@@ -375,3 +378,125 @@ async def test_setup_password_non_pending_user(auth_service, mock_db):
 
     assert response.access_token == ""
     context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+
+
+def _active_user():
+    ws = Workspace(id=uuid.uuid4(), name="Acme Corp")
+    return User(
+        id=uuid.uuid4(),
+        workspace=ws,
+        workspace_id=ws.id,
+        name="Jane",
+        email="jane@example.com",
+        password_hash=hash_password("old"),
+        role=UserRole.owner,
+        is_active=True,
+        activation_status=UserActivationStatus.active,
+    )
+
+
+async def _drain_background_tasks():
+    pending = asyncio.all_tasks() - {asyncio.current_task()}
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_forgot_password_known_active_user_sends_email(auth_service, mock_db):
+    user = _active_user()
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = user
+    mock_db.query.return_value.filter.return_value.all.return_value = []
+    context = MagicMock()
+
+    with patch("grpc_services.auth.send_password_reset_email") as send:
+        response = await auth_service.ForgotPassword(
+            auth_pb2.ForgotPasswordRequest(email=" Jane@Example.com "), context
+        )
+        await _drain_background_tasks()
+
+    send.assert_called_once()
+    kwargs = send.call_args.kwargs
+    assert kwargs["user_email"] == "jane@example.com"
+    assert kwargs["workspace_name"] == "Acme Corp"
+    mock_db.add.assert_called_once()
+    assert isinstance(mock_db.add.call_args.args[0], PasswordResetToken)
+    assert response == auth_pb2.ForgotPasswordResponse()
+    context.set_code.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_forgot_password_unknown_email_is_silent(auth_service, mock_db):
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = None
+    context = MagicMock()
+
+    with patch("grpc_services.auth.send_password_reset_email") as send:
+        response = await auth_service.ForgotPassword(
+            auth_pb2.ForgotPasswordRequest(email="nobody@example.com"), context
+        )
+        await _drain_background_tasks()
+
+    send.assert_not_called()
+    mock_db.add.assert_not_called()
+    assert response == auth_pb2.ForgotPasswordResponse()
+    context.set_code.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_forgot_password_inactive_user_is_silent(auth_service, mock_db):
+    user = _active_user()
+    user.is_active = False
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = user
+    context = MagicMock()
+
+    with patch("grpc_services.auth.send_password_reset_email") as send:
+        response = await auth_service.ForgotPassword(
+            auth_pb2.ForgotPasswordRequest(email="jane@example.com"), context
+        )
+        await _drain_background_tasks()
+
+    send.assert_not_called()
+    mock_db.add.assert_not_called()
+    assert response == auth_pb2.ForgotPasswordResponse()
+    context.set_code.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_forgot_password_invalidates_prior_unused_token(auth_service, mock_db):
+    user = _active_user()
+    prior = PasswordResetToken(
+        user_id=user.id,
+        token_hash=hash_token("old"),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+    )
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = user
+    mock_db.query.return_value.filter.return_value.all.return_value = [prior]
+
+    with patch("grpc_services.auth.send_password_reset_email"):
+        await auth_service.ForgotPassword(
+            auth_pb2.ForgotPasswordRequest(email="jane@example.com"), MagicMock()
+        )
+        await _drain_background_tasks()
+
+    assert prior.used_at is not None
+
+
+@pytest.mark.asyncio
+async def test_forgot_password_does_not_wait_on_email_send(auth_service, mock_db):
+    user = _active_user()
+    mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = user
+    mock_db.query.return_value.filter.return_value.all.return_value = []
+
+    def slow_send(**_kwargs):
+        time.sleep(0.3)
+        return True
+
+    with patch("grpc_services.auth.send_password_reset_email", side_effect=slow_send):
+        response = await asyncio.wait_for(
+            auth_service.ForgotPassword(
+                auth_pb2.ForgotPasswordRequest(email="jane@example.com"), MagicMock()
+            ),
+            timeout=0.1,
+        )
+        assert response == auth_pb2.ForgotPasswordResponse()
+        # Let the slow background send finish so nothing leaks into other tests.
+        await _drain_background_tasks()

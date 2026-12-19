@@ -336,7 +336,9 @@ def render_password_reset_email(
     intro_sentence = (
         f"Vous avez demandé à réinitialiser votre mot de passe pour {workspace_name}."
     )
-    body_sentence = "Cliquez sur le bouton ci-dessous pour choisir un nouveau mot de passe."
+    body_sentence = (
+        "Cliquez sur le bouton ci-dessous pour choisir un nouveau mot de passe."
+    )
     security_note = (
         "Ce lien est temporaire, à usage unique, et expire dans 1 heure. "
         "Si vous n'êtes pas à l'origine de cette demande, ignorez cet email."

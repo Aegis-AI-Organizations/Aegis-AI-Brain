@@ -486,7 +486,9 @@ async def test_forgot_password_response_does_not_touch_the_database(auth_service
         time.sleep(0.3)
         return None
 
-    with patch.object(auth_service, "_forgot_password_db_sync", side_effect=blocking_db_work) as db_sync:
+    with patch.object(
+        auth_service, "_forgot_password_db_sync", side_effect=blocking_db_work
+    ) as db_sync:
         response = await asyncio.wait_for(
             auth_service.ForgotPassword(
                 auth_pb2.ForgotPasswordRequest(email="jane@example.com"), MagicMock()
@@ -578,7 +580,9 @@ def reset_db():
     engine.dispose()
 
 
-def _seed_reset(factory, raw_token="reset-tok", *, used=False, expired=False, active=True):
+def _seed_reset(
+    factory, raw_token="reset-tok", *, used=False, expired=False, active=True
+):
     """Persist an active user, a reset token and one non-revoked refresh token."""
     now = datetime.now(timezone.utc)
     with factory() as db:
@@ -600,7 +604,8 @@ def _seed_reset(factory, raw_token="reset-tok", *, used=False, expired=False, ac
             PasswordResetToken(
                 user_id=user.id,
                 token_hash=hash_token(raw_token),
-                expires_at=now + (timedelta(hours=-1) if expired else timedelta(hours=1)),
+                expires_at=now
+                + (timedelta(hours=-1) if expired else timedelta(hours=1)),
                 used_at=now if used else None,
             )
         )
@@ -697,7 +702,9 @@ async def test_reset_password_non_active_status_at_consumption(auth_service, res
     auth_service._session_factory = reset_db
     user_id = _seed_reset(reset_db)
     with reset_db() as db:
-        db.get(User, user_id).activation_status = UserActivationStatus.pending_activation
+        db.get(
+            User, user_id
+        ).activation_status = UserActivationStatus.pending_activation
         db.commit()
     context = MagicMock()
 

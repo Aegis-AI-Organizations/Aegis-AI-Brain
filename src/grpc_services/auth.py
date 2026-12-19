@@ -450,7 +450,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
     def _on_email_task_done(self, task: "asyncio.Task") -> None:
         self._background_tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            logger.error("Password reset background task failed", exc_info=task.exception())
+            logger.error(
+                "Password reset background task failed", exc_info=task.exception()
+            )
 
     async def SetupPassword(
         self, request: auth_pb2.SetupPasswordRequest, context

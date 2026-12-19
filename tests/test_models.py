@@ -168,3 +168,17 @@ def test_license_model(db_session: Session):
     assert lic.id is not None
     assert lic.name == license_name
     assert lic.license_status == "active"
+
+
+def test_password_reset_token_is_expired_and_is_used():
+    from models.password_reset_token import PasswordResetToken
+
+    token = PasswordResetToken(
+        user_id=uuid.uuid4(),
+        token_hash="h",
+        expires_at=datetime.now(UTC) - timedelta(seconds=1),
+    )
+    assert token.is_expired is True
+    assert token.is_used is False
+    token.used_at = datetime.now(UTC)
+    assert token.is_used is True

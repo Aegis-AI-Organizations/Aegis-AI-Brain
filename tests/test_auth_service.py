@@ -481,6 +481,57 @@ async def test_forgot_password_invalidates_prior_unused_token(auth_service, mock
 
 
 @pytest.mark.asyncio
+async def test_forgot_password_response_does_not_touch_the_database(auth_service):
+    def blocking_db_work(_email):
+        time.sleep(0.3)
+        return None
+
+    with patch.object(auth_service, "_forgot_password_db_sync", side_effect=blocking_db_work) as db_sync:
+        response = await asyncio.wait_for(
+            auth_service.ForgotPassword(
+                auth_pb2.ForgotPasswordRequest(email="jane@example.com"), MagicMock()
+            ),
+            timeout=0.05,
+        )
+        assert response == auth_pb2.ForgotPasswordResponse()
+        await _drain_background_tasks()
+
+    db_sync.assert_called_once_with("jane@example.com")
+
+
+@pytest.mark.asyncio
+async def test_forgot_password_lookup_is_case_insensitive(auth_service, reset_db):
+    auth_service._session_factory = reset_db
+    with reset_db() as db:
+        ws = Workspace(id=uuid.uuid4(), name="Acme Corp")
+        db.add(
+            User(
+                id=uuid.uuid4(),
+                workspace=ws,
+                workspace_id=ws.id,
+                name="Jane",
+                email="Jane@Acme.com",  # stored with uppercase characters
+                password_hash=hash_password("old"),
+                role=UserRole.owner,
+                is_active=True,
+                activation_status=UserActivationStatus.active,
+            )
+        )
+        db.commit()
+
+    with patch("grpc_services.auth.send_password_reset_email") as send:
+        await auth_service.ForgotPassword(
+            auth_pb2.ForgotPasswordRequest(email=" jANE@acme.COM "), MagicMock()
+        )
+        await _drain_background_tasks()
+
+    send.assert_called_once()
+    assert send.call_args.kwargs["user_email"] == "Jane@Acme.com"
+
+
+# Note: this is now a special case of the broader property proven by
+# test_forgot_password_response_does_not_touch_the_database.
+@pytest.mark.asyncio
 async def test_forgot_password_does_not_wait_on_email_send(auth_service, mock_db):
     user = _active_user()
     mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = user

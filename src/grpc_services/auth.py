@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import asyncio
 import grpc
 import jwt
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 import aegis.v2.auth_pb2 as auth_pb2
@@ -315,7 +316,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             user = (
                 db.query(User)
                 .options(joinedload(User.workspace))
-                .filter(User.email == email.strip().lower())
+                .filter(func.lower(User.email) == email.strip().lower())
                 .first()
             )
             if (
@@ -360,31 +361,32 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
     ) -> auth_pb2.ForgotPasswordResponse:
         """Always succeeds identically; never reveals whether the email exists.
 
-        The email send is a fire-and-forget background task so response timing
-        does not depend on whether an email was sent.
+        All DB and email work runs in a fire-and-forget background task, so the
+        response path does no I/O and its timing cannot reveal whether an
+        account exists.
         """
+        task = asyncio.create_task(self._forgot_password_background(request.email))
+        # Keep a strong ref so the task isn't garbage-collected mid-flight.
+        self._background_tasks.add(task)
+        task.add_done_callback(self._on_email_task_done)
+        return auth_pb2.ForgotPasswordResponse()
+
+    async def _forgot_password_background(self, email: str) -> None:
+        """All DB and email-provider work for ForgotPassword, off the response path."""
         try:
-            email_data = await asyncio.to_thread(
-                self._forgot_password_db_sync, request.email
-            )
+            email_data = await asyncio.to_thread(self._forgot_password_db_sync, email)
             if email_data is not None:
                 user_email, user_name, workspace_name, token = email_data
-                task = asyncio.create_task(
-                    asyncio.to_thread(
-                        send_password_reset_email,
-                        user_email=user_email,
-                        user_name=user_name,
-                        workspace_name=workspace_name,
-                        reset_token=token,
-                        email_service=self.email_service,
-                    )
+                await asyncio.to_thread(
+                    send_password_reset_email,
+                    user_email=user_email,
+                    user_name=user_name,
+                    workspace_name=workspace_name,
+                    reset_token=token,
+                    email_service=self.email_service,
                 )
-                # Keep a strong ref so the task isn't garbage-collected mid-flight.
-                self._background_tasks.add(task)
-                task.add_done_callback(self._on_email_task_done)
         except Exception:
-            logger.exception("ForgotPassword failed")
-        return auth_pb2.ForgotPasswordResponse()
+            logger.exception("ForgotPassword background task failed")
 
     def _reset_password_db_sync(self, token: str, new_password: str) -> AuthErrorCode:
         with self.session_factory() as db:
@@ -448,7 +450,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
     def _on_email_task_done(self, task: "asyncio.Task") -> None:
         self._background_tasks.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            logger.error("Password reset email failed", exc_info=task.exception())
+            logger.error("Password reset background task failed", exc_info=task.exception())
 
     async def SetupPassword(
         self, request: auth_pb2.SetupPasswordRequest, context

@@ -70,6 +70,16 @@ class AuthServiceStub(object):
                 request_serializer=aegis_dot_v2_dot_auth__pb2.RemoveAvatarRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_auth__pb2.RemoveAvatarResponse.FromString,
                 _registered_method=True)
+        self.ForgotPassword = channel.unary_unary(
+                '/aegis.v2.AuthService/ForgotPassword',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.ForgotPasswordRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.ForgotPasswordResponse.FromString,
+                _registered_method=True)
+        self.ResetPassword = channel.unary_unary(
+                '/aegis.v2.AuthService/ResetPassword',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordResponse.FromString,
+                _registered_method=True)
 
 
 class AuthServiceServicer(object):
@@ -154,6 +164,21 @@ class AuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ForgotPassword(self, request, context):
+        """ForgotPassword always returns success; it never reveals whether the
+        email exists. The email is only sent when a matching account is found.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ResetPassword(self, request, context):
+        """ResetPassword consumes a one-time reset token and sets a new password.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AuthServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -211,6 +236,16 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     servicer.RemoveAvatar,
                     request_deserializer=aegis_dot_v2_dot_auth__pb2.RemoveAvatarRequest.FromString,
                     response_serializer=aegis_dot_v2_dot_auth__pb2.RemoveAvatarResponse.SerializeToString,
+            ),
+            'ForgotPassword': grpc.unary_unary_rpc_method_handler(
+                    servicer.ForgotPassword,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.ForgotPasswordRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.ForgotPasswordResponse.SerializeToString,
+            ),
+            'ResetPassword': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResetPassword,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -511,6 +546,60 @@ class AuthService(object):
             '/aegis.v2.AuthService/RemoveAvatar',
             aegis_dot_v2_dot_auth__pb2.RemoveAvatarRequest.SerializeToString,
             aegis_dot_v2_dot_auth__pb2.RemoveAvatarResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ForgotPassword(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/ForgotPassword',
+            aegis_dot_v2_dot_auth__pb2.ForgotPasswordRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.ForgotPasswordResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ResetPassword(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/ResetPassword',
+            aegis_dot_v2_dot_auth__pb2.ResetPasswordRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.ResetPasswordResponse.FromString,
             options,
             channel_credentials,
             insecure,

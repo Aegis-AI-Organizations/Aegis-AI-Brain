@@ -644,10 +644,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return None, AuthErrorCode.INVALID_TOKEN
 
             if token_entry.revoked is True:
-                successor = token_entry.replaced_by
                 in_grace = False
-                if successor is not None:
-                    rotated_at = successor.created_at
+                # Anchor to this token's own (set-once) replaced_at so the window
+                # does not slide when retries mint newer successors.
+                if (
+                    token_entry.replaced_by is not None
+                    and token_entry.replaced_at is not None
+                ):
+                    rotated_at = token_entry.replaced_at
                     if rotated_at.tzinfo is None:
                         rotated_at = rotated_at.replace(tzinfo=timezone.utc)
                     in_grace = now - rotated_at <= timedelta(seconds=10)

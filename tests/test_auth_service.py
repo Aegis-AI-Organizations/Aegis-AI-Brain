@@ -256,15 +256,20 @@ def _rotation_fixture(mock_db, *, revoked=False, session_revoked=False, legacy=F
     return user, session, token
 
 
-def _replaced_by(token, seconds_ago):
+def _replaced_by(token, seconds_ago, successor_seconds_ago=None):
+    """Mark `token` as rotated `seconds_ago` (replaced_at); successor created
+    `successor_seconds_ago` ago (defaults to the same instant)."""
+    now = datetime.now(timezone.utc)
+    if successor_seconds_ago is None:
+        successor_seconds_ago = seconds_ago
     token.replaced_by = RefreshToken(
         id=uuid.uuid4(),
         user_id=token.user_id,
         token_hash="newer",
         expires_at=token.expires_at,
-        created_at=datetime.now(timezone.utc) - timedelta(seconds=seconds_ago),
+        created_at=now - timedelta(seconds=successor_seconds_ago),
     )
-    token.replaced_at = token.replaced_by.created_at
+    token.replaced_at = now - timedelta(seconds=seconds_ago)
 
 
 @pytest.mark.asyncio
@@ -310,6 +315,28 @@ async def test_refresh_reuse_outside_grace_window_kills_session(auth_service, mo
     mock_mark.assert_called_once_with(str(session.id))
     assert _added(mock_db, RefreshToken) == []
     mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_refresh_reuse_grace_window_does_not_slide_on_repeated_retries(
+    auth_service, mock_db
+):
+    # Original rotation was 20s ago, but a grace retry minted a successor 2s ago.
+    # The window is anchored to replaced_at, so this must still kill the session.
+    _, session, token = _rotation_fixture(mock_db, revoked=True)
+    _replaced_by(token, 20, successor_seconds_ago=2)
+    context = MagicMock()
+
+    with patch("grpc_services.auth.mark_session_revoked") as mock_mark:
+        await auth_service.Refresh(
+            auth_pb2.RefreshRequest(refresh_token="old_token"), context
+        )
+
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    assert session.revoked_at is not None
+    assert session.revoke_reason == "reuse_detected"
+    mock_mark.assert_called_once_with(str(session.id))
+    assert _added(mock_db, RefreshToken) == []
 
 
 @pytest.mark.asyncio

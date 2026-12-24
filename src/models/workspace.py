@@ -28,6 +28,9 @@ class Workspace(Base):
     deployment_token: Mapped[Optional[str]] = mapped_column(
         String(255), unique=True, nullable=True
     )
+    deployment_token_expires_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     owner_id: Mapped[Optional[UUID]] = mapped_column(
         ForeignKey(
             "users.id",

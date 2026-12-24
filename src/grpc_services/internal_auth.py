@@ -23,7 +23,7 @@ class InternalAuthService(internal_auth_pb2_grpc.InternalAuthServiceServicer):
             conn = get_db_connection()
             cur = conn.cursor()
             cur.execute(
-                "SELECT id FROM workspaces WHERE deployment_token = %s",
+                "SELECT id FROM workspaces WHERE deployment_token = %s AND deployment_token_expires_at > NOW()",
                 (token_hash,),
             )
             row = cur.fetchone()

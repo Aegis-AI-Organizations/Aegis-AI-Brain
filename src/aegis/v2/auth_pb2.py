@@ -9,14 +9,23 @@ from google.protobuf import descriptor_pool as _descriptor_pool
 from google.protobuf import runtime_version as _runtime_version
 from google.protobuf import symbol_database as _symbol_database
 from google.protobuf.internal import builder as _builder
+_runtime_version.ValidateProtobufRuntimeVersion(
+    _runtime_version.Domain.PUBLIC,
+    5,
+    29,
+    3,
+    '',
+    'aegis/v2/auth.proto'
+)
 # @@protoc_insertion_point(imports)
 
 _sym_db = _symbol_database.Default()
 
 
+from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x13\x61\x65gis/v2/auth.proto\x12\x08\x61\x65gis.v2\"W\n\x0fRegisterRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n\x05\x65mail\x18\x02 \x01(\tR\x05\x65mail\x12\x1a\n\x08password\x18\x03 \x01(\tR\x08password\"Z\n\x10RegisterResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\";\n\x16SwitchWorkspaceRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\"<\n\x17SwitchWorkspaceResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\"@\n\x0cLoginRequest\x12\x14\n\x05\x65mail\x18\x01 \x01(\tR\x05\x65mail\x12\x1a\n\x08password\x18\x02 \x01(\tR\x08password\"W\n\rLoginResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\"5\n\x0eRefreshRequest\x12#\n\rrefresh_token\x18\x01 \x01(\tR\x0crefreshToken\"Y\n\x0fRefreshResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\"4\n\rLogoutRequest\x12#\n\rrefresh_token\x18\x01 \x01(\tR\x0crefreshToken\"*\n\x0eLogoutResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"d\n\x14SetupPasswordRequest\x12)\n\x10invitation_token\x18\x01 \x01(\tR\x0finvitationToken\x12!\n\x0cnew_password\x18\x02 \x01(\tR\x0bnewPassword\"\x80\x01\n\x15SetupPasswordResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\x12\x1f\n\x0b\x61gent_token\x18\x03 \x01(\tR\nagentToken\"\x0e\n\x0cGetMeRequest\"\xf5\x01\n\rGetMeResponse\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n\x05\x65mail\x18\x03 \x01(\tR\x05\x65mail\x12\x12\n\x04role\x18\x04 \x01(\tR\x04role\x12!\n\x0cworkspace_id\x18\x05 \x01(\tR\x0bworkspaceId\x12!\n\x0c\x63ompany_name\x18\x06 \x01(\tR\x0b\x63ompanyName\x12\x1d\n\navatar_url\x18\x07 \x01(\tR\tavatarUrl\x12\x31\n\x14workspace_visibility\x18\x08 \x01(\tR\x13workspaceVisibility\"I\n\x14UpdateProfileRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n\navatar_url\x18\x02 \x01(\tR\tavatarUrl\"1\n\x15UpdateProfileResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"1\n\x12UpdateEmailRequest\x12\x1b\n\tnew_email\x18\x01 \x01(\tR\x08newEmail\"/\n\x13UpdateEmailResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"]\n\x15UpdatePasswordRequest\x12!\n\x0cold_password\x18\x01 \x01(\tR\x0boldPassword\x12!\n\x0cnew_password\x18\x02 \x01(\tR\x0bnewPassword\"2\n\x16UpdatePasswordResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x15\n\x13RemoveAvatarRequest\"0\n\x14RemoveAvatarResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"-\n\x15\x46orgotPasswordRequest\x12\x14\n\x05\x65mail\x18\x01 \x01(\tR\x05\x65mail\"\x18\n\x16\x46orgotPasswordResponse\"O\n\x14ResetPasswordRequest\x12\x14\n\x05token\x18\x01 \x01(\tR\x05token\x12!\n\x0cnew_password\x18\x02 \x01(\tR\x0bnewPassword\"1\n\x15ResetPasswordResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x15\n\x13ListSessionsRequest\"\x99\x02\n\x0bSessionInfo\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n\x0b\x64\x65vice_name\x18\x02 \x01(\tR\ndeviceName\x12\x18\n\x07\x62rowser\x18\x03 \x01(\tR\x07\x62rowser\x12\x0e\n\x02os\x18\x04 \x01(\tR\x02os\x12\x1d\n\nip_address\x18\x05 \x01(\tR\tipAddress\x12\x18\n\x07\x63ountry\x18\x06 \x01(\tR\x07\x63ountry\x12\x12\n\x04\x63ity\x18\x07 \x01(\tR\x04\x63ity\x12\x1d\n\ncreated_at\x18\x08 \x01(\tR\tcreatedAt\x12$\n\x0elast_active_at\x18\t \x01(\tR\x0clastActiveAt\x12\x1d\n\nis_current\x18\n \x01(\x08R\tisCurrent\"I\n\x14ListSessionsResponse\x12\x31\n\x08sessions\x18\x01 \x03(\x0b\x32\x15.aegis.v2.SessionInfoR\x08sessions\"5\n\x14RevokeSessionRequest\x12\x1d\n\nsession_id\x18\x01 \x01(\tR\tsessionId\"1\n\x15RevokeSessionResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x1c\n\x1aRevokeOtherSessionsRequest\"B\n\x1bRevokeOtherSessionsResponse\x12#\n\rrevoked_count\x18\x01 \x01(\x05R\x0crevokedCount2\xd9\t\n\x0b\x41uthService\x12\x41\n\x08Register\x12\x19.aegis.v2.RegisterRequest\x1a\x1a.aegis.v2.RegisterResponse\x12V\n\x0fSwitchWorkspace\x12 .aegis.v2.SwitchWorkspaceRequest\x1a!.aegis.v2.SwitchWorkspaceResponse\x12\x38\n\x05Login\x12\x16.aegis.v2.LoginRequest\x1a\x17.aegis.v2.LoginResponse\x12>\n\x07Refresh\x12\x18.aegis.v2.RefreshRequest\x1a\x19.aegis.v2.RefreshResponse\x12;\n\x06Logout\x12\x17.aegis.v2.LogoutRequest\x1a\x18.aegis.v2.LogoutResponse\x12P\n\rSetupPassword\x12\x1e.aegis.v2.SetupPasswordRequest\x1a\x1f.aegis.v2.SetupPasswordResponse\x12\x38\n\x05GetMe\x12\x16.aegis.v2.GetMeRequest\x1a\x17.aegis.v2.GetMeResponse\x12P\n\rUpdateProfile\x12\x1e.aegis.v2.UpdateProfileRequest\x1a\x1f.aegis.v2.UpdateProfileResponse\x12J\n\x0bUpdateEmail\x12\x1c.aegis.v2.UpdateEmailRequest\x1a\x1d.aegis.v2.UpdateEmailResponse\x12S\n\x0eUpdatePassword\x12\x1f.aegis.v2.UpdatePasswordRequest\x1a .aegis.v2.UpdatePasswordResponse\x12M\n\x0cRemoveAvatar\x12\x1d.aegis.v2.RemoveAvatarRequest\x1a\x1e.aegis.v2.RemoveAvatarResponse\x12S\n\x0e\x46orgotPassword\x12\x1f.aegis.v2.ForgotPasswordRequest\x1a .aegis.v2.ForgotPasswordResponse\x12P\n\rResetPassword\x12\x1e.aegis.v2.ResetPasswordRequest\x1a\x1f.aegis.v2.ResetPasswordResponse\x12M\n\x0cListSessions\x12\x1d.aegis.v2.ListSessionsRequest\x1a\x1e.aegis.v2.ListSessionsResponse\x12P\n\rRevokeSession\x12\x1e.aegis.v2.RevokeSessionRequest\x1a\x1f.aegis.v2.RevokeSessionResponse\x12\x62\n\x13RevokeOtherSessions\x12$.aegis.v2.RevokeOtherSessionsRequest\x1a%.aegis.v2.RevokeOtherSessionsResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x13\x61\x65gis/v2/auth.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"W\n\x0fRegisterRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n\x05\x65mail\x18\x02 \x01(\tR\x05\x65mail\x12\x1a\n\x08password\x18\x03 \x01(\tR\x08password\"Z\n\x10RegisterResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\";\n\x16SwitchWorkspaceRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\"<\n\x17SwitchWorkspaceResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\"@\n\x0cLoginRequest\x12\x14\n\x05\x65mail\x18\x01 \x01(\tR\x05\x65mail\x12\x1a\n\x08password\x18\x02 \x01(\tR\x08password\"W\n\rLoginResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\"5\n\x0eRefreshRequest\x12#\n\rrefresh_token\x18\x01 \x01(\tR\x0crefreshToken\"Y\n\x0fRefreshResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\"4\n\rLogoutRequest\x12#\n\rrefresh_token\x18\x01 \x01(\tR\x0crefreshToken\"*\n\x0eLogoutResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"d\n\x14SetupPasswordRequest\x12)\n\x10invitation_token\x18\x01 \x01(\tR\x0finvitationToken\x12!\n\x0cnew_password\x18\x02 \x01(\tR\x0bnewPassword\"\xbb\x01\n\x15SetupPasswordResponse\x12!\n\x0c\x61\x63\x63\x65ss_token\x18\x01 \x01(\tR\x0b\x61\x63\x63\x65ssToken\x12#\n\rrefresh_token\x18\x02 \x01(\tR\x0crefreshToken\x12\x1f\n\x0b\x61gent_token\x18\x03 \x01(\tR\nagentToken\x12\x39\n\nexpires_at\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\texpiresAt\"\x0e\n\x0cGetMeRequest\"\xf5\x01\n\rGetMeResponse\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n\x05\x65mail\x18\x03 \x01(\tR\x05\x65mail\x12\x12\n\x04role\x18\x04 \x01(\tR\x04role\x12!\n\x0cworkspace_id\x18\x05 \x01(\tR\x0bworkspaceId\x12!\n\x0c\x63ompany_name\x18\x06 \x01(\tR\x0b\x63ompanyName\x12\x1d\n\navatar_url\x18\x07 \x01(\tR\tavatarUrl\x12\x31\n\x14workspace_visibility\x18\x08 \x01(\tR\x13workspaceVisibility\"I\n\x14UpdateProfileRequest\x12\x12\n\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n\navatar_url\x18\x02 \x01(\tR\tavatarUrl\"1\n\x15UpdateProfileResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"1\n\x12UpdateEmailRequest\x12\x1b\n\tnew_email\x18\x01 \x01(\tR\x08newEmail\"/\n\x13UpdateEmailResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"]\n\x15UpdatePasswordRequest\x12!\n\x0cold_password\x18\x01 \x01(\tR\x0boldPassword\x12!\n\x0cnew_password\x18\x02 \x01(\tR\x0bnewPassword\"2\n\x16UpdatePasswordResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x15\n\x13RemoveAvatarRequest\"0\n\x14RemoveAvatarResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"-\n\x15\x46orgotPasswordRequest\x12\x14\n\x05\x65mail\x18\x01 \x01(\tR\x05\x65mail\"\x18\n\x16\x46orgotPasswordResponse\"O\n\x14ResetPasswordRequest\x12\x14\n\x05token\x18\x01 \x01(\tR\x05token\x12!\n\x0cnew_password\x18\x02 \x01(\tR\x0bnewPassword\"1\n\x15ResetPasswordResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x15\n\x13ListSessionsRequest\"\x99\x02\n\x0bSessionInfo\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n\x0b\x64\x65vice_name\x18\x02 \x01(\tR\ndeviceName\x12\x18\n\x07\x62rowser\x18\x03 \x01(\tR\x07\x62rowser\x12\x0e\n\x02os\x18\x04 \x01(\tR\x02os\x12\x1d\n\nip_address\x18\x05 \x01(\tR\tipAddress\x12\x18\n\x07\x63ountry\x18\x06 \x01(\tR\x07\x63ountry\x12\x12\n\x04\x63ity\x18\x07 \x01(\tR\x04\x63ity\x12\x1d\n\ncreated_at\x18\x08 \x01(\tR\tcreatedAt\x12$\n\x0elast_active_at\x18\t \x01(\tR\x0clastActiveAt\x12\x1d\n\nis_current\x18\n \x01(\x08R\tisCurrent\"I\n\x14ListSessionsResponse\x12\x31\n\x08sessions\x18\x01 \x03(\x0b\x32\x15.aegis.v2.SessionInfoR\x08sessions\"5\n\x14RevokeSessionRequest\x12\x1d\n\nsession_id\x18\x01 \x01(\tR\tsessionId\"1\n\x15RevokeSessionResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"\x1c\n\x1aRevokeOtherSessionsRequest\"B\n\x1bRevokeOtherSessionsResponse\x12#\n\rrevoked_count\x18\x01 \x01(\x05R\x0crevokedCount2\xd9\t\n\x0b\x41uthService\x12\x41\n\x08Register\x12\x19.aegis.v2.RegisterRequest\x1a\x1a.aegis.v2.RegisterResponse\x12V\n\x0fSwitchWorkspace\x12 .aegis.v2.SwitchWorkspaceRequest\x1a!.aegis.v2.SwitchWorkspaceResponse\x12\x38\n\x05Login\x12\x16.aegis.v2.LoginRequest\x1a\x17.aegis.v2.LoginResponse\x12>\n\x07Refresh\x12\x18.aegis.v2.RefreshRequest\x1a\x19.aegis.v2.RefreshResponse\x12;\n\x06Logout\x12\x17.aegis.v2.LogoutRequest\x1a\x18.aegis.v2.LogoutResponse\x12P\n\rSetupPassword\x12\x1e.aegis.v2.SetupPasswordRequest\x1a\x1f.aegis.v2.SetupPasswordResponse\x12\x38\n\x05GetMe\x12\x16.aegis.v2.GetMeRequest\x1a\x17.aegis.v2.GetMeResponse\x12P\n\rUpdateProfile\x12\x1e.aegis.v2.UpdateProfileRequest\x1a\x1f.aegis.v2.UpdateProfileResponse\x12J\n\x0bUpdateEmail\x12\x1c.aegis.v2.UpdateEmailRequest\x1a\x1d.aegis.v2.UpdateEmailResponse\x12S\n\x0eUpdatePassword\x12\x1f.aegis.v2.UpdatePasswordRequest\x1a .aegis.v2.UpdatePasswordResponse\x12M\n\x0cRemoveAvatar\x12\x1d.aegis.v2.RemoveAvatarRequest\x1a\x1e.aegis.v2.RemoveAvatarResponse\x12S\n\x0e\x46orgotPassword\x12\x1f.aegis.v2.ForgotPasswordRequest\x1a .aegis.v2.ForgotPasswordResponse\x12P\n\rResetPassword\x12\x1e.aegis.v2.ResetPasswordRequest\x1a\x1f.aegis.v2.ResetPasswordResponse\x12M\n\x0cListSessions\x12\x1d.aegis.v2.ListSessionsRequest\x1a\x1e.aegis.v2.ListSessionsResponse\x12P\n\rRevokeSession\x12\x1e.aegis.v2.RevokeSessionRequest\x1a\x1f.aegis.v2.RevokeSessionResponse\x12\x62\n\x13RevokeOtherSessions\x12$.aegis.v2.RevokeOtherSessionsRequest\x1a%.aegis.v2.RevokeOtherSessionsResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -24,72 +33,72 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'aegis.v2.auth_pb2', _global
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'ZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2'
-  _globals['_REGISTERREQUEST']._serialized_start=33
-  _globals['_REGISTERREQUEST']._serialized_end=120
-  _globals['_REGISTERRESPONSE']._serialized_start=122
-  _globals['_REGISTERRESPONSE']._serialized_end=212
-  _globals['_SWITCHWORKSPACEREQUEST']._serialized_start=214
-  _globals['_SWITCHWORKSPACEREQUEST']._serialized_end=273
-  _globals['_SWITCHWORKSPACERESPONSE']._serialized_start=275
-  _globals['_SWITCHWORKSPACERESPONSE']._serialized_end=335
-  _globals['_LOGINREQUEST']._serialized_start=337
-  _globals['_LOGINREQUEST']._serialized_end=401
-  _globals['_LOGINRESPONSE']._serialized_start=403
-  _globals['_LOGINRESPONSE']._serialized_end=490
-  _globals['_REFRESHREQUEST']._serialized_start=492
-  _globals['_REFRESHREQUEST']._serialized_end=545
-  _globals['_REFRESHRESPONSE']._serialized_start=547
-  _globals['_REFRESHRESPONSE']._serialized_end=636
-  _globals['_LOGOUTREQUEST']._serialized_start=638
-  _globals['_LOGOUTREQUEST']._serialized_end=690
-  _globals['_LOGOUTRESPONSE']._serialized_start=692
-  _globals['_LOGOUTRESPONSE']._serialized_end=734
-  _globals['_SETUPPASSWORDREQUEST']._serialized_start=736
-  _globals['_SETUPPASSWORDREQUEST']._serialized_end=836
-  _globals['_SETUPPASSWORDRESPONSE']._serialized_start=839
-  _globals['_SETUPPASSWORDRESPONSE']._serialized_end=967
-  _globals['_GETMEREQUEST']._serialized_start=969
-  _globals['_GETMEREQUEST']._serialized_end=983
-  _globals['_GETMERESPONSE']._serialized_start=986
-  _globals['_GETMERESPONSE']._serialized_end=1231
-  _globals['_UPDATEPROFILEREQUEST']._serialized_start=1233
-  _globals['_UPDATEPROFILEREQUEST']._serialized_end=1306
-  _globals['_UPDATEPROFILERESPONSE']._serialized_start=1308
-  _globals['_UPDATEPROFILERESPONSE']._serialized_end=1357
-  _globals['_UPDATEEMAILREQUEST']._serialized_start=1359
-  _globals['_UPDATEEMAILREQUEST']._serialized_end=1408
-  _globals['_UPDATEEMAILRESPONSE']._serialized_start=1410
-  _globals['_UPDATEEMAILRESPONSE']._serialized_end=1457
-  _globals['_UPDATEPASSWORDREQUEST']._serialized_start=1459
-  _globals['_UPDATEPASSWORDREQUEST']._serialized_end=1552
-  _globals['_UPDATEPASSWORDRESPONSE']._serialized_start=1554
-  _globals['_UPDATEPASSWORDRESPONSE']._serialized_end=1604
-  _globals['_REMOVEAVATARREQUEST']._serialized_start=1606
-  _globals['_REMOVEAVATARREQUEST']._serialized_end=1627
-  _globals['_REMOVEAVATARRESPONSE']._serialized_start=1629
-  _globals['_REMOVEAVATARRESPONSE']._serialized_end=1677
-  _globals['_FORGOTPASSWORDREQUEST']._serialized_start=1679
-  _globals['_FORGOTPASSWORDREQUEST']._serialized_end=1724
-  _globals['_FORGOTPASSWORDRESPONSE']._serialized_start=1726
-  _globals['_FORGOTPASSWORDRESPONSE']._serialized_end=1750
-  _globals['_RESETPASSWORDREQUEST']._serialized_start=1752
-  _globals['_RESETPASSWORDREQUEST']._serialized_end=1831
-  _globals['_RESETPASSWORDRESPONSE']._serialized_start=1833
-  _globals['_RESETPASSWORDRESPONSE']._serialized_end=1882
-  _globals['_LISTSESSIONSREQUEST']._serialized_start=1884
-  _globals['_LISTSESSIONSREQUEST']._serialized_end=1905
-  _globals['_SESSIONINFO']._serialized_start=1908
-  _globals['_SESSIONINFO']._serialized_end=2189
-  _globals['_LISTSESSIONSRESPONSE']._serialized_start=2191
-  _globals['_LISTSESSIONSRESPONSE']._serialized_end=2264
-  _globals['_REVOKESESSIONREQUEST']._serialized_start=2266
-  _globals['_REVOKESESSIONREQUEST']._serialized_end=2319
-  _globals['_REVOKESESSIONRESPONSE']._serialized_start=2321
-  _globals['_REVOKESESSIONRESPONSE']._serialized_end=2370
-  _globals['_REVOKEOTHERSESSIONSREQUEST']._serialized_start=2372
-  _globals['_REVOKEOTHERSESSIONSREQUEST']._serialized_end=2400
-  _globals['_REVOKEOTHERSESSIONSRESPONSE']._serialized_start=2402
-  _globals['_REVOKEOTHERSESSIONSRESPONSE']._serialized_end=2468
-  _globals['_AUTHSERVICE']._serialized_start=2471
-  _globals['_AUTHSERVICE']._serialized_end=3712
+  _globals['_REGISTERREQUEST']._serialized_start=66
+  _globals['_REGISTERREQUEST']._serialized_end=153
+  _globals['_REGISTERRESPONSE']._serialized_start=155
+  _globals['_REGISTERRESPONSE']._serialized_end=245
+  _globals['_SWITCHWORKSPACEREQUEST']._serialized_start=247
+  _globals['_SWITCHWORKSPACEREQUEST']._serialized_end=306
+  _globals['_SWITCHWORKSPACERESPONSE']._serialized_start=308
+  _globals['_SWITCHWORKSPACERESPONSE']._serialized_end=368
+  _globals['_LOGINREQUEST']._serialized_start=370
+  _globals['_LOGINREQUEST']._serialized_end=434
+  _globals['_LOGINRESPONSE']._serialized_start=436
+  _globals['_LOGINRESPONSE']._serialized_end=523
+  _globals['_REFRESHREQUEST']._serialized_start=525
+  _globals['_REFRESHREQUEST']._serialized_end=578
+  _globals['_REFRESHRESPONSE']._serialized_start=580
+  _globals['_REFRESHRESPONSE']._serialized_end=669
+  _globals['_LOGOUTREQUEST']._serialized_start=671
+  _globals['_LOGOUTREQUEST']._serialized_end=723
+  _globals['_LOGOUTRESPONSE']._serialized_start=725
+  _globals['_LOGOUTRESPONSE']._serialized_end=767
+  _globals['_SETUPPASSWORDREQUEST']._serialized_start=769
+  _globals['_SETUPPASSWORDREQUEST']._serialized_end=869
+  _globals['_SETUPPASSWORDRESPONSE']._serialized_start=872
+  _globals['_SETUPPASSWORDRESPONSE']._serialized_end=1059
+  _globals['_GETMEREQUEST']._serialized_start=1061
+  _globals['_GETMEREQUEST']._serialized_end=1075
+  _globals['_GETMERESPONSE']._serialized_start=1078
+  _globals['_GETMERESPONSE']._serialized_end=1323
+  _globals['_UPDATEPROFILEREQUEST']._serialized_start=1325
+  _globals['_UPDATEPROFILEREQUEST']._serialized_end=1398
+  _globals['_UPDATEPROFILERESPONSE']._serialized_start=1400
+  _globals['_UPDATEPROFILERESPONSE']._serialized_end=1449
+  _globals['_UPDATEEMAILREQUEST']._serialized_start=1451
+  _globals['_UPDATEEMAILREQUEST']._serialized_end=1500
+  _globals['_UPDATEEMAILRESPONSE']._serialized_start=1502
+  _globals['_UPDATEEMAILRESPONSE']._serialized_end=1549
+  _globals['_UPDATEPASSWORDREQUEST']._serialized_start=1551
+  _globals['_UPDATEPASSWORDREQUEST']._serialized_end=1644
+  _globals['_UPDATEPASSWORDRESPONSE']._serialized_start=1646
+  _globals['_UPDATEPASSWORDRESPONSE']._serialized_end=1696
+  _globals['_REMOVEAVATARREQUEST']._serialized_start=1698
+  _globals['_REMOVEAVATARREQUEST']._serialized_end=1719
+  _globals['_REMOVEAVATARRESPONSE']._serialized_start=1721
+  _globals['_REMOVEAVATARRESPONSE']._serialized_end=1769
+  _globals['_FORGOTPASSWORDREQUEST']._serialized_start=1771
+  _globals['_FORGOTPASSWORDREQUEST']._serialized_end=1816
+  _globals['_FORGOTPASSWORDRESPONSE']._serialized_start=1818
+  _globals['_FORGOTPASSWORDRESPONSE']._serialized_end=1842
+  _globals['_RESETPASSWORDREQUEST']._serialized_start=1844
+  _globals['_RESETPASSWORDREQUEST']._serialized_end=1923
+  _globals['_RESETPASSWORDRESPONSE']._serialized_start=1925
+  _globals['_RESETPASSWORDRESPONSE']._serialized_end=1974
+  _globals['_LISTSESSIONSREQUEST']._serialized_start=1976
+  _globals['_LISTSESSIONSREQUEST']._serialized_end=1997
+  _globals['_SESSIONINFO']._serialized_start=2000
+  _globals['_SESSIONINFO']._serialized_end=2281
+  _globals['_LISTSESSIONSRESPONSE']._serialized_start=2283
+  _globals['_LISTSESSIONSRESPONSE']._serialized_end=2356
+  _globals['_REVOKESESSIONREQUEST']._serialized_start=2358
+  _globals['_REVOKESESSIONREQUEST']._serialized_end=2411
+  _globals['_REVOKESESSIONRESPONSE']._serialized_start=2413
+  _globals['_REVOKESESSIONRESPONSE']._serialized_end=2462
+  _globals['_REVOKEOTHERSESSIONSREQUEST']._serialized_start=2464
+  _globals['_REVOKEOTHERSESSIONSREQUEST']._serialized_end=2492
+  _globals['_REVOKEOTHERSESSIONSRESPONSE']._serialized_start=2494
+  _globals['_REVOKEOTHERSESSIONSRESPONSE']._serialized_end=2560
+  _globals['_AUTHSERVICE']._serialized_start=2563
+  _globals['_AUTHSERVICE']._serialized_end=3804
 # @@protoc_insertion_point(module_scope)

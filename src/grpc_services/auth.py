@@ -26,7 +26,12 @@ from models.password_reset_token import PasswordResetToken
 from models.user import User, UserActivationStatus, UserRole
 from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import verify_password, hash_password
-from utils.token_utils import generate_agent_token, generate_opaque_token, hash_token
+from utils.token_utils import (
+    AGENT_TOKEN_TTL_MINUTES,
+    generate_agent_token,
+    generate_opaque_token,
+    hash_token,
+)
 from utils.email_utils import send_password_reset_email
 from utils.device_utils import parse_user_agent
 from utils.geoip_utils import lookup_geoip
@@ -422,18 +427,28 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
             try:
                 agent_token = ""
+                agent_token_expires_at = None
                 user.password_hash = hash_password(new_password)
                 user.is_active = True
                 user.activation_status = UserActivationStatus.active
                 if user.role == UserRole.owner:
                     agent_token = generate_agent_token()
+                    agent_token_expires_at = datetime.now(timezone.utc) + timedelta(
+                        minutes=AGENT_TOKEN_TTL_MINUTES
+                    )
                     user.workspace.deployment_token = hash_token(agent_token)
+                    user.workspace.deployment_token_expires_at = agent_token_expires_at
                 invitation.used_at = datetime.now(timezone.utc)
                 access_token, refresh_token = self._create_session_tokens(
                     db, user, ip_address, user_agent
                 )
                 db.commit()
-                return (access_token, refresh_token, agent_token), AuthErrorCode.SUCCESS
+                return (
+                    access_token,
+                    refresh_token,
+                    agent_token,
+                    agent_token_expires_at,
+                ), AuthErrorCode.SUCCESS
             except Exception:
                 db.rollback()
                 logger.exception(
@@ -621,12 +636,15 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 context.set_details("Internal activation error")
             return auth_pb2.SetupPasswordResponse()
 
-        access_token, refresh_token, agent_token = result
-        return auth_pb2.SetupPasswordResponse(
+        access_token, refresh_token, agent_token, agent_token_expires_at = result
+        response = auth_pb2.SetupPasswordResponse(
             access_token=access_token,
             refresh_token=refresh_token,
             agent_token=agent_token,
         )
+        if agent_token_expires_at is not None:
+            response.expires_at.FromDatetime(agent_token_expires_at)
+        return response
 
     async def Login(
         self, request: auth_pb2.LoginRequest, context

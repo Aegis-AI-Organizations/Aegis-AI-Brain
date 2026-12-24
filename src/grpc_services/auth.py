@@ -973,3 +973,169 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return auth_pb2.RemoveAvatarResponse(success=False)
         return auth_pb2.RemoveAvatarResponse(success=True)
+
+    # ------------------------------------------------------------------
+    # Session management
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _revoke_one_session(db, session, reason: str) -> None:
+        """Revoke a single UserSession: DB row, its refresh tokens, Redis, audit.
+
+        Redis failure policy: the DB row (plus revoked refresh tokens) is the
+        source of truth and already prevents the session from refreshing.
+        `mark_session_revoked` only adds immediate access-token rejection and
+        raises when Redis is down, so a failure is logged and swallowed rather
+        than aborting the batch - otherwise a Redis outage would leave a user
+        unable to revoke *any* session and a partial batch half-applied. The
+        access token then simply expires on its normal short TTL.
+        """
+        session.revoked_at = datetime.now(timezone.utc)
+        session.revoke_reason = reason
+        db.query(RefreshToken).filter(
+            RefreshToken.session_id == session.id,
+            RefreshToken.revoked.is_(False),
+        ).update({RefreshToken.revoked: True}, synchronize_session=False)
+        try:
+            mark_session_revoked(str(session.id))
+        except Exception:
+            logger.exception(
+                "Failed to mark session %s revoked in Redis; DB revocation kept",
+                session.id,
+            )
+        owner = getattr(session, "user", None)
+        db.add(
+            AuditLog(
+                user_id=session.user_id,
+                workspace_id=owner.workspace_id if owner is not None else None,
+                action="session.revoked",
+                target_type="session",
+                target_id=str(session.id),
+                details={"reason": reason},
+            )
+        )
+
+    def _revoke_sessions_sync(
+        self, db, user_id: str, except_session_id: str | None, reason: str
+    ) -> int:
+        """Revoke all non-revoked sessions of `user_id` except `except_session_id`.
+
+        Does not commit; the caller owns the transaction. Returns the count.
+        """
+        conditions = [
+            UserSession.user_id == user_id,
+            UserSession.revoked_at.is_(None),
+        ]
+        if except_session_id:
+            conditions.append(UserSession.id != uuid.UUID(str(except_session_id)))
+        sessions = db.query(UserSession).filter(*conditions).all()
+        for session in sessions:
+            self._revoke_one_session(db, session, reason)
+        return len(sessions)
+
+    def _list_sessions_db_sync(self, user_id: str, current_session_id: str | None):
+        with self.session_factory() as db:
+            sessions = (
+                db.query(UserSession)
+                .filter(
+                    UserSession.user_id == user_id,
+                    UserSession.revoked_at.is_(None),
+                )
+                .order_by(UserSession.last_active_at.desc())
+                .all()
+            )
+            return [
+                {
+                    "id": str(s.id),
+                    "device_name": s.device_name or "",
+                    "browser": s.browser or "",
+                    "os": s.os or "",
+                    "ip_address": s.ip_address or "",
+                    "country": s.country or "",
+                    "city": s.city or "",
+                    "created_at": s.created_at.isoformat() if s.created_at else "",
+                    "last_active_at": (
+                        s.last_active_at.isoformat() if s.last_active_at else ""
+                    ),
+                    "is_current": str(s.id) == current_session_id,
+                }
+                for s in sessions
+            ]
+
+    @with_identity(verified_only=True)
+    async def ListSessions(
+        self, request, context, identity
+    ) -> auth_pb2.ListSessionsResponse:
+        rows = await asyncio.to_thread(
+            self._list_sessions_db_sync,
+            identity["user_id"],
+            identity.get("session_id"),
+        )
+        return auth_pb2.ListSessionsResponse(
+            sessions=[auth_pb2.SessionInfo(**row) for row in rows]
+        )
+
+    def _revoke_session_db_sync(self, user_id: str, session_id: str) -> AuthErrorCode:
+        try:
+            session_uuid = uuid.UUID(session_id)
+        except (ValueError, AttributeError, TypeError):
+            return AuthErrorCode.INVALID_INPUT
+        with self.session_factory() as db:
+            session = db.get(UserSession, session_uuid)
+            # Unknown and foreign sessions are indistinguishable to the caller.
+            if session is None or str(session.user_id) != str(user_id):
+                return AuthErrorCode.FORBIDDEN
+            if session.revoked_at is not None:
+                return AuthErrorCode.SUCCESS  # idempotent
+            try:
+                self._revoke_one_session(db, session, "user_revoke")
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("Failed to revoke session %s", session_id)
+                return AuthErrorCode.DB_ERROR
+            return AuthErrorCode.SUCCESS
+
+    @with_identity(verified_only=True)
+    async def RevokeSession(
+        self, request: auth_pb2.RevokeSessionRequest, context, identity
+    ) -> auth_pb2.RevokeSessionResponse:
+        code = await asyncio.to_thread(
+            self._revoke_session_db_sync, identity["user_id"], request.session_id
+        )
+        if code == AuthErrorCode.SUCCESS:
+            return auth_pb2.RevokeSessionResponse(success=True)
+        if code == AuthErrorCode.INVALID_INPUT:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+        elif code == AuthErrorCode.FORBIDDEN:
+            context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+        else:
+            context.set_code(grpc.StatusCode.INTERNAL)
+        return auth_pb2.RevokeSessionResponse(success=False)
+
+    def _revoke_other_sessions_db_sync(self, user_id: str, current_session_id):
+        with self.session_factory() as db:
+            try:
+                count = self._revoke_sessions_sync(
+                    db, user_id, current_session_id, "user_revoke_others"
+                )
+                db.commit()
+                return count, AuthErrorCode.SUCCESS
+            except Exception:
+                db.rollback()
+                logger.exception("Failed to revoke other sessions for %s", user_id)
+                return 0, AuthErrorCode.DB_ERROR
+
+    @with_identity(verified_only=True)
+    async def RevokeOtherSessions(
+        self, request, context, identity
+    ) -> auth_pb2.RevokeOtherSessionsResponse:
+        count, code = await asyncio.to_thread(
+            self._revoke_other_sessions_db_sync,
+            identity["user_id"],
+            identity.get("session_id"),
+        )
+        if code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return auth_pb2.RevokeOtherSessionsResponse()
+        return auth_pb2.RevokeOtherSessionsResponse(revoked_count=count)

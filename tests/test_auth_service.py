@@ -1072,3 +1072,191 @@ def test_generate_access_token_session_id_optional(auth_service):
     token = auth_service._generate_access_token(user)
     payload = jwt.decode(token, options={"verify_signature": False})
     assert payload.get("session_id") is None
+
+
+# ---------------------------------------------------------------------------
+# Session management: ListSessions / RevokeSession / RevokeOtherSessions
+# ---------------------------------------------------------------------------
+
+
+def _identity(user_id, session_id=None):
+    ident = {"user_id": str(user_id), "workspace_id": str(uuid.uuid4()), "role": "owner"}
+    if session_id is not None:
+        ident["session_id"] = str(session_id)
+    return ident
+
+
+def _make_session(user_id, **kw):
+    return UserSession(id=uuid.uuid4(), user_id=user_id, **kw)
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_marks_current_session(auth_service, mock_db):
+    user_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    current = _make_session(
+        user_id, device_name="Mac", browser="Chrome", os="macOS",
+        created_at=now, last_active_at=now,
+    )
+    other = _make_session(user_id, created_at=now, last_active_at=now)
+    mock_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
+        current,
+        other,
+    ]
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id:
+        mock_get_id.return_value = _identity(user_id, current.id)
+        response = await auth_service.ListSessions(
+            auth_pb2.ListSessionsRequest(), MagicMock()
+        )
+
+    by_id = {s.id: s for s in response.sessions}
+    assert len(by_id) == 2
+    assert by_id[str(current.id)].is_current is True
+    assert by_id[str(current.id)].device_name == "Mac"
+    assert by_id[str(current.id)].created_at == now.isoformat()
+    assert by_id[str(other.id)].is_current is False
+    assert by_id[str(other.id)].device_name == ""
+
+
+@pytest.mark.asyncio
+async def test_revoke_session_rejects_session_belonging_to_another_user(
+    auth_service, mock_db
+):
+    user_id = uuid.uuid4()
+    foreign = _make_session(uuid.uuid4())
+    mock_db.get.return_value = foreign
+    context = MagicMock()
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
+        "grpc_services.auth.mark_session_revoked"
+    ) as mock_mark:
+        mock_get_id.return_value = _identity(user_id, uuid.uuid4())
+        response = await auth_service.RevokeSession(
+            auth_pb2.RevokeSessionRequest(session_id=str(foreign.id)), context
+        )
+
+    assert response.success is False
+    context.set_code.assert_called_with(grpc.StatusCode.PERMISSION_DENIED)
+    assert foreign.revoked_at is None
+    mock_mark.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_revoke_session_can_revoke_the_current_session(auth_service, mock_db):
+    user_id = uuid.uuid4()
+    session = _make_session(user_id)
+    mock_db.get.return_value = session
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
+        "grpc_services.auth.mark_session_revoked"
+    ) as mock_mark:
+        mock_get_id.return_value = _identity(user_id, session.id)
+        response = await auth_service.RevokeSession(
+            auth_pb2.RevokeSessionRequest(session_id=str(session.id)), MagicMock()
+        )
+
+    assert response.success is True
+    assert session.revoked_at is not None
+    assert session.revoke_reason == "user_revoke"
+    mock_mark.assert_called_once_with(str(session.id))
+    audits = _added(mock_db, AuditLog)
+    assert len(audits) == 1
+    assert audits[0].action == "session.revoked"
+    assert audits[0].target_id == str(session.id)
+    mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_revoke_session_is_idempotent_and_validates_uuid(auth_service, mock_db):
+    user_id = uuid.uuid4()
+    session = _make_session(user_id)
+    session.revoked_at = datetime.now(timezone.utc)
+    mock_db.get.return_value = session
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
+        "grpc_services.auth.mark_session_revoked"
+    ) as mock_mark:
+        mock_get_id.return_value = _identity(user_id)
+        response = await auth_service.RevokeSession(
+            auth_pb2.RevokeSessionRequest(session_id=str(session.id)), MagicMock()
+        )
+        assert response.success is True
+        mock_mark.assert_not_called()
+        assert _added(mock_db, AuditLog) == []
+
+        context = MagicMock()
+        bad = await auth_service.RevokeSession(
+            auth_pb2.RevokeSessionRequest(session_id="not-a-uuid"), context
+        )
+        assert bad.success is False
+        context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)
+
+
+@pytest.mark.asyncio
+async def test_revoke_other_sessions_returns_zero_when_only_current_session_exists(
+    auth_service, mock_db
+):
+    user_id = uuid.uuid4()
+    current = _make_session(user_id)
+    # The DB query excludes the current session, so nothing comes back.
+    mock_db.query.return_value.filter.return_value.all.return_value = []
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
+        "grpc_services.auth.mark_session_revoked"
+    ) as mock_mark:
+        mock_get_id.return_value = _identity(user_id, current.id)
+        response = await auth_service.RevokeOtherSessions(
+            auth_pb2.RevokeOtherSessionsRequest(), MagicMock()
+        )
+
+    assert response.revoked_count == 0
+    assert current.revoked_at is None
+    mock_mark.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_revoke_other_sessions_revokes_all_but_current(auth_service, mock_db):
+    user_id = uuid.uuid4()
+    current = _make_session(user_id)
+    others = [_make_session(user_id), _make_session(user_id)]
+    mock_db.query.return_value.filter.return_value.all.return_value = others
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
+        "grpc_services.auth.mark_session_revoked"
+    ) as mock_mark:
+        mock_get_id.return_value = _identity(user_id, current.id)
+        response = await auth_service.RevokeOtherSessions(
+            auth_pb2.RevokeOtherSessionsRequest(), MagicMock()
+        )
+
+    assert response.revoked_count == 2
+    assert current.revoked_at is None
+    for s in others:
+        assert s.revoked_at is not None
+        assert s.revoke_reason == "user_revoke_others"
+    assert {c.args[0] for c in mock_mark.call_args_list} == {str(s.id) for s in others}
+    assert len(_added(mock_db, AuditLog)) == 2
+    mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_revoke_other_sessions_commits_even_if_redis_marking_fails(
+    auth_service, mock_db
+):
+    user_id = uuid.uuid4()
+    others = [_make_session(user_id), _make_session(user_id)]
+    mock_db.query.return_value.filter.return_value.all.return_value = others
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
+        "grpc_services.auth.mark_session_revoked", side_effect=RuntimeError("redis down")
+    ):
+        mock_get_id.return_value = _identity(user_id, uuid.uuid4())
+        response = await auth_service.RevokeOtherSessions(
+            auth_pb2.RevokeOtherSessionsRequest(), MagicMock()
+        )
+
+    assert response.revoked_count == 2
+    assert all(s.revoked_at is not None for s in others)
+    mock_db.commit.assert_called_once()

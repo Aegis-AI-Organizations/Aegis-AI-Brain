@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "20261224_0007"
-down_revision = "20261219_0006"
+down_revision = "20261223_0007"
 branch_labels = None
 depends_on = None
 

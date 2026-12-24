@@ -2,6 +2,7 @@ from models.base import Base
 from models.workspace import Workspace
 from models.user import User, UserRole, UserActivationStatus
 from models.refresh_token import RefreshToken
+from models.user_session import UserSession
 from models.license import License
 from models.scan import Scan, Vulnerability, Evidence
 from models.audit_log import AuditLog
@@ -19,6 +20,7 @@ __all__ = [
     "UserRole",
     "UserActivationStatus",
     "RefreshToken",
+    "UserSession",
     "License",
     "Scan",
     "Vulnerability",

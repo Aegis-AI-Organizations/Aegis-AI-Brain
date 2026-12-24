@@ -1,7 +1,7 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 
 from sqlalchemy import ForeignKey, String, Boolean, DateTime, text
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -11,6 +11,7 @@ from models.base import Base
 
 if TYPE_CHECKING:
     from models.user import User
+    from models.user_session import UserSession
 
 
 class RefreshToken(Base):
@@ -35,7 +36,23 @@ class RefreshToken(Base):
         default=lambda: datetime.now(timezone.utc),
     )
 
+    session_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("user_sessions.id", ondelete="CASCADE"), nullable=True
+    )
+    replaced_by_id: Mapped[Optional[UUID]] = mapped_column(
+        ForeignKey("refresh_tokens.id", ondelete="SET NULL"), nullable=True
+    )
+    replaced_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     user: Mapped[User] = relationship("User", back_populates="refresh_tokens")
+    session: Mapped[Optional["UserSession"]] = relationship(
+        "UserSession", foreign_keys=[session_id]
+    )
+    replaced_by: Mapped[Optional["RefreshToken"]] = relationship(
+        "RefreshToken", remote_side="RefreshToken.id"
+    )
 
     @hybrid_property
     def is_expired(self) -> bool:

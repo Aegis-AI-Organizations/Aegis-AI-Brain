@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from models.onboarding_invitation import OnboardingInvitation
     from models.password_reset_token import PasswordResetToken
     from models.refresh_token import RefreshToken
+    from models.user_session import UserSession
     from models.workspace_membership import WorkspaceMembership
 
 
@@ -84,6 +85,9 @@ class User(Base):
     )
     refresh_tokens: Mapped[List[RefreshToken]] = relationship(
         "RefreshToken", back_populates="user", cascade="all, delete-orphan"
+    )
+    sessions: Mapped[List[UserSession]] = relationship(
+        "UserSession", back_populates="user", cascade="all, delete-orphan"
     )
     onboarding_invitations: Mapped[List[OnboardingInvitation]] = relationship(
         "OnboardingInvitation",

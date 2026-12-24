@@ -92,6 +92,10 @@ FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost")
 AEGIS_EMAIL_API_KEY = os.getenv("AEGIS_EMAIL_API_KEY", "")
 AEGIS_EMAIL_API_URL = os.getenv("AEGIS_EMAIL_API_URL", "https://api.resend.com/emails")
 
+# Optional MaxMind GeoLite2 City database for approximate login location.
+# Unset or missing file => geo lookups return None (no error).
+GEOIP_DB_PATH = os.getenv("GEOIP_DB_PATH")
+
 # In production, we strictly require JWT_SECRET for security.
 if not JWT_SECRET:
     _ENV = os.getenv("ENV", "").lower()

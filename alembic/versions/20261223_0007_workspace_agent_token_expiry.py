@@ -17,7 +17,9 @@ depends_on = None
 def upgrade() -> None:
     op.add_column(
         "workspaces",
-        sa.Column("deployment_token_expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "deployment_token_expires_at", sa.DateTime(timezone=True), nullable=True
+        ),
     )
 
 

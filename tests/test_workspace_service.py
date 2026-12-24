@@ -190,8 +190,9 @@ async def test_owner_updates_current_company(company_service, mock_db):
         "role": "owner",
     }
 
-    with patch("asyncio.to_thread", return_value=(summary, None)), patch(
-        "grpc_services.utils.get_identity", return_value=identity
+    with (
+        patch("asyncio.to_thread", return_value=(summary, None)),
+        patch("grpc_services.utils.get_identity", return_value=identity),
     ):
         response = await company_service.CreateCompany(
             company_pb2.CreateCompanyRequest(
@@ -210,15 +211,18 @@ async def test_owner_updates_current_company(company_service, mock_db):
 
 @pytest.mark.asyncio
 async def test_onboard_company_success(company_service, mock_db):
-    with patch("grpc_services.workspace.Workspace") as mock_company_cls, patch(
-        "grpc_services.workspace.User"
-    ) as mock_user_cls, patch(
-        "grpc_services.workspace.generate_opaque_token",
-        return_value="aegis_inv_raw-token",
-    ), patch(
-        "grpc_services.workspace.send_onboarding_invitation_email",
-        return_value=True,
-    ) as mock_send_invitation:
+    with (
+        patch("grpc_services.workspace.Workspace") as mock_company_cls,
+        patch("grpc_services.workspace.User") as mock_user_cls,
+        patch(
+            "grpc_services.workspace.generate_opaque_token",
+            return_value="aegis_inv_raw-token",
+        ),
+        patch(
+            "grpc_services.workspace.send_onboarding_invitation_email",
+            return_value=True,
+        ) as mock_send_invitation,
+    ):
         mock_company = MagicMock()
         mock_company.id = uuid.uuid4()
         mock_company.name = "New Co"
@@ -294,9 +298,12 @@ async def test_rotate_agent_token_success_for_owner(company_service, mock_db):
     company = Workspace(id=uuid.UUID(workspace_id), name="Tenant")
     mock_db.query.return_value.filter.return_value.first.return_value = company
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.workspace.generate_agent_token",
-        return_value=VALID_AGENT_TOKEN,
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch(
+            "grpc_services.workspace.generate_agent_token",
+            return_value=VALID_AGENT_TOKEN,
+        ),
     ):
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
@@ -341,9 +348,12 @@ async def test_rotate_agent_token_sets_expiry(company_service, mock_db):
     company = Workspace(id=uuid.UUID(workspace_id), name="Tenant")
     mock_db.query.return_value.filter.return_value.first.return_value = company
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.workspace.generate_agent_token",
-        return_value=VALID_AGENT_TOKEN,
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch(
+            "grpc_services.workspace.generate_agent_token",
+            return_value=VALID_AGENT_TOKEN,
+        ),
     ):
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
@@ -369,9 +379,12 @@ async def test_rotate_agent_token_twice_grants_a_fresh_window_each_time(
     company = Workspace(id=uuid.UUID(workspace_id), name="Tenant")
     mock_db.query.return_value.filter.return_value.first.return_value = company
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.workspace.generate_agent_token",
-        return_value=VALID_AGENT_TOKEN,
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch(
+            "grpc_services.workspace.generate_agent_token",
+            return_value=VALID_AGENT_TOKEN,
+        ),
     ):
         mock_get_id.return_value = {
             "user_id": str(uuid.uuid4()),
@@ -392,7 +405,11 @@ async def test_rotate_agent_token_twice_grants_a_fresh_window_each_time(
     # A bug that extends the first window (e.g. += instead of reassigning)
     # would push this well past after_second + 20 minutes; this pins the
     # second call to its own fresh 20-minute window instead.
-    assert before_second + timedelta(minutes=20) <= second_expires_at <= after_second + timedelta(minutes=20)
+    assert (
+        before_second + timedelta(minutes=20)
+        <= second_expires_at
+        <= after_second + timedelta(minutes=20)
+    )
 
 
 @pytest.mark.asyncio

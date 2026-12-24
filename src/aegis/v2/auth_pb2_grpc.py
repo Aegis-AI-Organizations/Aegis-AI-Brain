@@ -165,15 +165,14 @@ class AuthServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def ForgotPassword(self, request, context):
-        """ForgotPassword always returns success; it never reveals whether the
-        email exists. The email is only sent when a matching account is found.
+        """ForgotPassword sends a password reset email if the address is known. Always succeeds from the caller's view.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def ResetPassword(self, request, context):
-        """ResetPassword consumes a one-time reset token and sets a new password.
+        """ResetPassword consumes a reset token and sets a new password.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

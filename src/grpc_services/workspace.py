@@ -22,7 +22,12 @@ from utils.email_utils import (
     send_user_invitation_email,
 )
 from services.email_service import EmailService, create_email_service
-from utils.token_utils import generate_agent_token, generate_opaque_token, hash_token
+from utils.token_utils import (
+    AGENT_TOKEN_TTL_MINUTES,
+    generate_agent_token,
+    generate_opaque_token,
+    hash_token,
+)
 from models.audit_log import AuditLog
 import uuid
 import json
@@ -764,17 +769,21 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
         with self.session_factory() as db:
             company = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not company:
-                return None, "not_found"
+                return None, None, "not_found"
 
             try:
                 agent_token = generate_agent_token()
+                expires_at = datetime.now(timezone.utc) + timedelta(
+                    minutes=AGENT_TOKEN_TTL_MINUTES
+                )
                 company.deployment_token = hash_token(agent_token)
+                company.deployment_token_expires_at = expires_at
                 db.commit()
-                return agent_token, None
+                return agent_token, expires_at, None
             except Exception as exc:
                 db.rollback()
                 logger.exception("Failed to rotate agent token")
-                return None, str(exc)
+                return None, None, str(exc)
 
     def _revoke_agent_token_db_sync(self, workspace_id: str):
         with self.session_factory() as db:
@@ -784,6 +793,7 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
 
             try:
                 company.deployment_token = None
+                company.deployment_token_expires_at = None
                 db.commit()
                 return True, None
             except Exception as exc:
@@ -803,7 +813,7 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             context.set_details(details)
             return company_pb2.RotateAgentTokenResponse()
 
-        token, error = await asyncio.to_thread(
+        token, expires_at, error = await asyncio.to_thread(
             self._rotate_agent_token_db_sync, workspace_id
         )
         if error:
@@ -815,7 +825,9 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             context.set_details("Company not found" if error == "not_found" else error)
             return company_pb2.RotateAgentTokenResponse()
 
-        return company_pb2.RotateAgentTokenResponse(agent_token=token)
+        response = company_pb2.RotateAgentTokenResponse(agent_token=token)
+        response.expires_at.FromDatetime(expires_at)
+        return response
 
     @with_identity(verified_only=True)
     async def RevokeAgentToken(

@@ -93,6 +93,7 @@ COL workspace_memberships.user_id uuid null=NO def=-
 COL workspace_memberships.workspace_id uuid null=NO def=-
 COL workspaces.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
 COL workspaces.deployment_token character varying(255) null=YES def=-
+COL workspaces.deployment_token_expires_at timestamp with time zone null=YES def=-
 COL workspaces.id uuid null=NO def=gen_random_uuid()
 COL workspaces.is_active boolean null=YES def=true
 COL workspaces.logo_url character varying(255) null=YES def=-

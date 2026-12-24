@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from unittest.mock import MagicMock, patch
 
@@ -21,7 +23,7 @@ def test_verify_token_success():
 
     assert result == "company-abc"
     mock_cursor.execute.assert_called_once_with(
-        "SELECT id FROM workspaces WHERE deployment_token = %s",
+        "SELECT id FROM workspaces WHERE deployment_token = %s AND deployment_token_expires_at > NOW()",
         (hash_token(VALID_AGENT_TOKEN),),
     )
     mock_conn.close.assert_called_once()
@@ -39,6 +41,38 @@ def test_verify_token_not_found():
 
     assert result is None
     mock_conn.close.assert_called_once()
+
+
+def test_verify_token_rejects_expired_token():
+    """The query filters on deployment_token_expires_at, so an expired token matches no row."""
+    service = InternalAuthService()
+    mock_conn = MagicMock()
+    mock_cursor = mock_conn.cursor.return_value
+    mock_cursor.fetchone.return_value = None
+
+    with patch("grpc_services.internal_auth.get_db_connection", return_value=mock_conn):
+        result = service._verify_token_db_sync(VALID_AGENT_TOKEN)
+
+    assert result is None
+    executed_sql = mock_cursor.execute.call_args[0][0]
+    assert "deployment_token_expires_at > NOW()" in executed_sql
+
+
+def test_verify_token_accepts_unexpired_token():
+    """A token whose expiry is still in the future resolves to its workspace."""
+    service = InternalAuthService()
+    mock_conn = MagicMock()
+    mock_cursor = mock_conn.cursor.return_value
+    workspace_id = str(uuid.uuid4())
+    mock_cursor.fetchone.return_value = (workspace_id,)
+
+    with patch("grpc_services.internal_auth.get_db_connection", return_value=mock_conn):
+        result = service._verify_token_db_sync(VALID_AGENT_TOKEN)
+
+    assert result is not None
+    assert result == workspace_id
+    executed_sql = mock_cursor.execute.call_args[0][0]
+    assert "deployment_token_expires_at > NOW()" in executed_sql
 
 
 def test_verify_token_db_exception():

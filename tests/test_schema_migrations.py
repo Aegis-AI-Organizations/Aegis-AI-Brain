@@ -45,3 +45,13 @@ def test_token_ledger_refund_unique_index_migration():
 
     assert '"ix_token_ledger_scan_id_reason_unique"' in migration
     assert "unique=True" in migration
+
+
+def test_session_indexes_migration():
+    migration = Path(
+        "alembic/versions/20261224_0008_session_indexes.py"
+    ).read_text()
+
+    assert 'down_revision = "20261224_0007"' in migration
+    assert '"ix_user_sessions_user_id", "user_sessions", ["user_id"]' in migration
+    assert '"ix_refresh_tokens_session_id", "refresh_tokens", ["session_id"]' in migration

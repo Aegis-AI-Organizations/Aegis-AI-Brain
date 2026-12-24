@@ -1353,3 +1353,178 @@ async def test_logout_legacy_token_without_session_revokes_only_that_token(
     mock_mark.assert_not_called()
     mock_db.get.assert_not_called()
     mock_db.commit.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Final-review fix wave
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_refresh_reuse_detection_commits_even_if_redis_marking_fails(
+    auth_service, mock_db
+):
+    user, session, token = _rotation_fixture(mock_db, revoked=True)
+    _replaced_by(token, 20)
+    context = MagicMock()
+
+    with patch(
+        "grpc_services.auth.mark_session_revoked", side_effect=RuntimeError("redis down")
+    ):
+        await auth_service.Refresh(
+            auth_pb2.RefreshRequest(refresh_token="old_token"), context
+        )
+
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    assert session.revoked_at is not None
+    assert session.revoke_reason == "reuse_detected"
+    logs = _added(mock_db, AuditLog)
+    assert [log.action for log in logs] == ["session.reuse_detected"]
+    assert logs[0].target_id == str(session.id)
+    mock_db.query.return_value.filter.return_value.update.assert_called_once_with(
+        {RefreshToken.revoked: True}, synchronize_session=False
+    )
+    mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_refresh_rejects_pre_revoked_legacy_token_without_side_effects(
+    auth_service, mock_db
+):
+    _rotation_fixture(mock_db, revoked=True, legacy=True)
+    context = MagicMock()
+
+    with patch("grpc_services.auth.mark_session_revoked") as mock_mark:
+        response = await auth_service.Refresh(
+            auth_pb2.RefreshRequest(refresh_token="old_token"), context
+        )
+
+    assert response.access_token == ""
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    mock_db.add.assert_not_called()  # no junk session, no false theft audit
+    mock_mark.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reset_password_revokes_every_session(auth_service, reset_db):
+    auth_service._session_factory = reset_db
+    user_id = _seed_reset(reset_db)
+    with reset_db() as db:
+        session = UserSession(id=uuid.uuid4(), user_id=user_id)
+        db.add(session)
+        db.flush()
+        db.add(
+            RefreshToken(
+                user_id=user_id,
+                session_id=session.id,
+                token_hash=hashlib.sha256("session-refresh".encode()).hexdigest(),
+                expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+                revoked=False,
+            )
+        )
+        db.commit()
+        session_id = session.id
+
+    with patch("grpc_services.auth.mark_session_revoked") as mock_mark:
+        response = await auth_service.ResetPassword(
+            auth_pb2.ResetPasswordRequest(
+                token="reset-tok", new_password="NewPassw0rd!"
+            ),
+            MagicMock(),
+        )
+    assert response.success is True
+    mock_mark.assert_called_once_with(str(session_id))
+
+    with reset_db() as db:
+        stored = db.get(UserSession, session_id)
+        assert stored.revoked_at is not None
+        assert stored.revoke_reason == "password_reset"
+        assert all(t.revoked for t in db.query(RefreshToken).all())
+
+    # The other device's next refresh is a clean rejection, not a theft alert.
+    result, code = auth_service._refresh_db_sync("session-refresh")
+    assert result is None and code.name == "INVALID_TOKEN"
+    with reset_db() as db:
+        actions = [a.action for a in db.query(AuditLog).all()]
+    assert "session.reuse_detected" not in actions
+
+
+def test_list_sessions_hides_sessions_past_refresh_lifetime(auth_service, reset_db):
+    from grpc_services.auth import REFRESH_TOKEN_TTL
+
+    auth_service._session_factory = reset_db
+    user_id = _seed_reset(reset_db)
+    now = datetime.now(timezone.utc)
+    with reset_db() as db:
+        fresh = UserSession(id=uuid.uuid4(), user_id=user_id, created_at=now)
+        stale = UserSession(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            created_at=now - REFRESH_TOKEN_TTL - timedelta(hours=1),
+        )
+        db.add_all([fresh, stale])
+        db.commit()
+        fresh_id, stale_id = str(fresh.id), str(stale.id)
+
+    rows = auth_service._list_sessions_db_sync(user_id, fresh_id)
+
+    ids = [r["id"] for r in rows]
+    assert fresh_id in ids
+    assert stale_id not in ids
+
+
+@pytest.mark.asyncio
+async def test_login_bounds_client_controlled_metadata(auth_service, reset_db):
+    auth_service._session_factory = reset_db
+    user_id = _seed_reset(reset_db)
+    with reset_db() as db:
+        user = db.get(User, user_id)
+        db.add(
+            WorkspaceMembership(
+                user_id=user_id, workspace_id=user.workspace_id, role=UserRole.owner
+            )
+        )
+        db.commit()
+    context = MagicMock()
+    context.invocation_metadata.return_value = (
+        ("client-ip", "203.0.113.5, 10.0.0.1, " + "9" * 60),  # raw XFF chain
+        ("client-user-agent", "Mozilla/5.0 " + "x" * 2000),
+    )
+
+    response = await auth_service.Login(
+        auth_pb2.LoginRequest(email="jane@example.com", password="old-password"),
+        context,
+    )
+
+    assert response.access_token != ""
+    with reset_db() as db:
+        session = db.query(UserSession).filter_by(user_id=user_id).one()
+        assert len(session.user_agent_raw) == 500
+        assert session.user_agent_raw.startswith("Mozilla/5.0 ")
+        assert session.ip_address is None
+        audit = db.query(AuditLog).filter_by(action="login.success").one()
+        assert audit.ip_address is None
+
+
+@pytest.mark.asyncio
+async def test_login_keeps_valid_ip_and_bounds_failed_login_audit(
+    auth_service, mock_db
+):
+    from grpc_services.auth import _sanitize_ip
+
+    assert _sanitize_ip(" 2001:db8::1 ") == "2001:db8::1"
+    assert _sanitize_ip("203.0.113.5") == "203.0.113.5"
+    assert _sanitize_ip("not-an-ip") is None
+
+    mock_db.query.return_value.filter.return_value.first.return_value = None
+    context = MagicMock()
+    context.invocation_metadata.return_value = (("client-ip", "203.0.113.5"),)
+    await auth_service.Login(
+        auth_pb2.LoginRequest(email="a" * 300 + "@example.com", password="x"),
+        context,
+    )
+    log = _added(mock_db, AuditLog)[0]
+    assert log.action == "login.failed"
+    assert len(log.target_id) == 100
+    assert log.ip_address == "203.0.113.5"

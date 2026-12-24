@@ -1,5 +1,6 @@
 import enum
 import hashlib
+import ipaddress
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -34,6 +35,22 @@ from services.email_service import EmailService, create_email_service
 from grpc_services.utils import with_identity
 
 logger = logging.getLogger(__name__)
+
+# Rotation keeps the original expires_at, so this is also the session lifetime.
+REFRESH_TOKEN_TTL = timedelta(days=7)
+USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
+AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
+
+
+def _sanitize_ip(value: str | None) -> str | None:
+    """Keep only a single, valid IP (fits String(45)); drop anything else."""
+    if not value:
+        return None
+    try:
+        ip = str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+    return ip if len(ip) <= 45 else None  # e.g. IPv6 with a long scope id
 
 
 class AuthErrorCode(enum.Enum):
@@ -131,6 +148,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> tuple[str, str]:
+        # Client-controlled values: bound them to the column sizes.
+        ip_address = _sanitize_ip(ip_address)
+        user_agent = user_agent[:USER_AGENT_MAX_LEN] if user_agent else None
         session_id = uuid.uuid4()
         access_token = self._access_token_for_user(
             db, user, session_id=str(session_id)
@@ -158,7 +178,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 user_id=user.id,
                 session_id=session.id,
                 token_hash=self._hash_token(raw_refresh_token),
-                expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+                expires_at=datetime.now(timezone.utc) + REFRESH_TOKEN_TTL,
             )
         )
         return access_token, raw_refresh_token
@@ -268,6 +288,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         user_agent: str | None = None,
     ):
         """Synchronous part of Login logic."""
+        ip_address = _sanitize_ip(ip_address)
         with self.session_factory() as db:
             user = db.query(User).filter(User.email == request.email).first()
             if not user or not verify_password(request.password, user.password_hash):
@@ -278,7 +299,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                             workspace_id=None,
                             action="login.failed",
                             target_type="user",
-                            target_id=request.email,
+                            target_id=request.email[:AUDIT_TARGET_ID_MAX_LEN],
                             ip_address=ip_address,
                         )
                     )
@@ -521,11 +542,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             try:
                 user.password_hash = hash_password(new_password)
                 reset_token.used_at = datetime.now(timezone.utc)
-                # A stolen-password session must not survive a reset.
+                # A stolen-password session must not survive a reset: kill every
+                # session (DB + Redis), so access tokens die now and other devices
+                # get a clean INVALID_TOKEN instead of a false reuse alert.
+                self._revoke_sessions_sync(db, user.id, None, "password_reset")
+                # Legacy refresh tokens predating sessions have no session to kill.
                 db.query(RefreshToken).filter(
                     RefreshToken.user_id == user.id,
+                    RefreshToken.session_id.is_(None),
                     RefreshToken.revoked == False,  # noqa: E712
-                ).update({"revoked": True})
+                ).update({"revoked": True}, synchronize_session=False)
                 db.commit()
                 return AuthErrorCode.SUCCESS
             except Exception:
@@ -654,6 +680,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             now = datetime.now(timezone.utc)
 
             if token_entry.session_id is None:
+                if token_entry.revoked:
+                    # Already-revoked legacy token: no session to kill, no theft
+                    # signal worth a junk session row - just reject it.
+                    return None, AuthErrorCode.INVALID_TOKEN
                 # Legacy token minted before sessions existed: backfill a bare session.
                 legacy_session = UserSession(id=uuid.uuid4(), user_id=user.id)
                 db.add(legacy_session)
@@ -679,21 +709,13 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     in_grace = now - rotated_at <= timedelta(seconds=10)
                 if not in_grace:
                     # Reuse of an already-rotated token: treat as theft, kill session.
-                    session.revoked_at = now
-                    session.revoke_reason = "reuse_detected"
-                    db.query(RefreshToken).filter(
-                        RefreshToken.session_id == session.id,
-                        RefreshToken.revoked.is_(False),
-                    ).update({RefreshToken.revoked: True}, synchronize_session=False)
-                    mark_session_revoked(str(session.id))
-                    db.add(
-                        AuditLog(
-                            user_id=user.id,
-                            workspace_id=user.workspace_id,
-                            action="session.reuse_detected",
-                            target_type="session",
-                            target_id=str(session.id),
-                        )
+                    # Shared helper so a Redis outage cannot roll the revoke back.
+                    self._revoke_one_session(
+                        db,
+                        session,
+                        "reuse_detected",
+                        audit_action="session.reuse_detected",
+                        workspace_id=user.workspace_id,
                     )
                     db.commit()
                     return None, AuthErrorCode.INVALID_TOKEN
@@ -1029,7 +1051,13 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _revoke_one_session(db, session, reason: str) -> None:
+    def _revoke_one_session(
+        db,
+        session,
+        reason: str,
+        audit_action: str = "session.revoked",
+        workspace_id=None,
+    ) -> None:
         """Revoke a single UserSession: DB row, its refresh tokens, Redis, audit.
 
         Redis failure policy: the DB row (plus revoked refresh tokens) is the
@@ -1053,12 +1081,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "Failed to mark session %s revoked in Redis; DB revocation kept",
                 session.id,
             )
-        owner = getattr(session, "user", None)
+        if workspace_id is None:
+            owner = getattr(session, "user", None)
+            workspace_id = owner.workspace_id if owner is not None else None
         db.add(
             AuditLog(
                 user_id=session.user_id,
-                workspace_id=owner.workspace_id if owner is not None else None,
-                action="session.revoked",
+                workspace_id=workspace_id,
+                action=audit_action,
                 target_type="session",
                 target_id=str(session.id),
                 details={"reason": reason},
@@ -1090,6 +1120,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 .filter(
                     UserSession.user_id == user_id,
                     UserSession.revoked_at.is_(None),
+                    # Past the refresh-token lifetime the session can never be used.
+                    UserSession.created_at
+                    > datetime.now(timezone.utc) - REFRESH_TOKEN_TTL,
                 )
                 .order_by(UserSession.last_active_at.desc())
                 .all()

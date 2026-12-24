@@ -251,6 +251,9 @@ async def test_setup_password_success(auth_service, mock_db):
     assert verify_password("NewStrongPassword123!", user.password_hash)
     assert invitation.used_at is not None
     mock_db.commit.assert_called_once()
+    assert response.HasField("expires_at")
+    expires_at = response.expires_at.ToDatetime(tzinfo=timezone.utc)
+    assert company.deployment_token_expires_at == expires_at
 
 
 @pytest.mark.asyncio
@@ -300,6 +303,7 @@ async def test_setup_password_collaborator_does_not_return_agent_token(
     assert verify_password("NewStrongPassword123!", user.password_hash)
     assert invitation.used_at is not None
     mock_db.commit.assert_called_once()
+    assert response.HasField("expires_at") is False
 
 
 @pytest.mark.asyncio

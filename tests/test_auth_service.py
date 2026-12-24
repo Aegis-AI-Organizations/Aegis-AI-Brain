@@ -234,6 +234,150 @@ async def test_refresh_success(auth_service, mock_db):
     assert response.access_token != ""
 
 
+def _rotation_fixture(mock_db, *, revoked=False, session_revoked=False, legacy=False):
+    user = User(
+        id=uuid.uuid4(), email="test@example.com", role=UserRole.viewer, is_active=True
+    )
+    session = UserSession(id=uuid.uuid4(), user_id=user.id)
+    if session_revoked:
+        session.revoked_at = datetime.now(timezone.utc)
+    token = RefreshToken(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        token_hash=hashlib.sha256("old_token".encode()).hexdigest(),
+        user=user,
+        revoked=revoked,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=3),
+    )
+    if not legacy:
+        token.session = session
+        token.session_id = session.id
+    mock_db.query.return_value.filter.return_value.first.return_value = token
+    return user, session, token
+
+
+def _replaced_by(token, seconds_ago):
+    token.replaced_by = RefreshToken(
+        id=uuid.uuid4(),
+        user_id=token.user_id,
+        token_hash="newer",
+        expires_at=token.expires_at,
+        created_at=datetime.now(timezone.utc) - timedelta(seconds=seconds_ago),
+    )
+    token.replaced_at = token.replaced_by.created_at
+
+
+@pytest.mark.asyncio
+async def test_refresh_rotates_token_and_returns_new_refresh_token(
+    auth_service, mock_db
+):
+    _, session, token = _rotation_fixture(mock_db)
+    context = MagicMock()
+
+    response = await auth_service.Refresh(
+        auth_pb2.RefreshRequest(refresh_token="old_token"), context
+    )
+
+    assert response.access_token != ""
+    assert response.refresh_token != ""
+    assert token.revoked is True
+    assert token.replaced_at is not None
+    new_tokens = _added(mock_db, RefreshToken)
+    assert len(new_tokens) == 1
+    assert new_tokens[0].session_id == session.id
+    assert new_tokens[0].token_hash == hashlib.sha256(
+        response.refresh_token.encode()
+    ).hexdigest()
+
+
+@pytest.mark.asyncio
+async def test_refresh_reuse_outside_grace_window_kills_session(auth_service, mock_db):
+    user, session, token = _rotation_fixture(mock_db, revoked=True)
+    _replaced_by(token, 20)
+    context = MagicMock()
+
+    with patch("grpc_services.auth.mark_session_revoked") as mock_mark:
+        await auth_service.Refresh(
+            auth_pb2.RefreshRequest(refresh_token="old_token"), context
+        )
+
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    assert session.revoked_at is not None
+    assert session.revoke_reason == "reuse_detected"
+    logs = _added(mock_db, AuditLog)
+    assert [log.action for log in logs] == ["session.reuse_detected"]
+    assert logs[0].target_id == str(session.id)
+    mock_mark.assert_called_once_with(str(session.id))
+    assert _added(mock_db, RefreshToken) == []
+    mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_refresh_reuse_inside_grace_window_mints_new_pair_without_killing_session(
+    auth_service, mock_db
+):
+    _, session, token = _rotation_fixture(mock_db, revoked=True)
+    _replaced_by(token, 3)
+    context = MagicMock()
+
+    with patch("grpc_services.auth.mark_session_revoked") as mock_mark:
+        response = await auth_service.Refresh(
+            auth_pb2.RefreshRequest(refresh_token="old_token"), context
+        )
+
+    assert response.access_token != ""
+    assert response.refresh_token != ""
+    assert session.revoked_at is None
+    mock_mark.assert_not_called()
+    assert len(_added(mock_db, RefreshToken)) == 1
+
+
+@pytest.mark.asyncio
+async def test_refresh_rejects_token_whose_session_is_revoked(auth_service, mock_db):
+    _rotation_fixture(mock_db, session_revoked=True)
+    context = MagicMock()
+
+    await auth_service.Refresh(
+        auth_pb2.RefreshRequest(refresh_token="old_token"), context
+    )
+
+    context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
+    assert _added(mock_db, RefreshToken) == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_backfills_session_for_legacy_token(auth_service, mock_db):
+    _, _, token = _rotation_fixture(mock_db, legacy=True)
+    assert token.session_id is None
+    context = MagicMock()
+
+    response = await auth_service.Refresh(
+        auth_pb2.RefreshRequest(refresh_token="old_token"), context
+    )
+
+    assert response.refresh_token != ""
+    sessions = _added(mock_db, UserSession)
+    assert len(sessions) == 1
+    assert token.session_id is not None
+    assert token.session_id == sessions[0].id
+    assert _added(mock_db, RefreshToken)[0].session_id == sessions[0].id
+
+
+@pytest.mark.asyncio
+async def test_refresh_inherits_absolute_expiry_from_original_session(
+    auth_service, mock_db
+):
+    _, _, token = _rotation_fixture(mock_db)
+    original_expiry = token.expires_at
+    context = MagicMock()
+
+    await auth_service.Refresh(
+        auth_pb2.RefreshRequest(refresh_token="old_token"), context
+    )
+
+    assert _added(mock_db, RefreshToken)[0].expires_at == original_expiry
+
+
 @pytest.mark.asyncio
 async def test_refresh_revoked_token(auth_service, mock_db):
     token = RefreshToken(

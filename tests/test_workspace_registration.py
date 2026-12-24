@@ -148,14 +148,16 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
     assert jwt.decode(login[0], JWT_SECRET, algorithms=["HS256"])[
         "workspace_id"
     ] == str(second_id)
-    renewed, code = service._refresh_db_sync(refresh_token)
+    renewed_pair, code = service._refresh_db_sync(refresh_token)
     assert code.name == "SUCCESS"
+    renewed = renewed_pair[0]
     assert jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["role"] == "viewer"
     with Session(registration_db.kw["bind"]) as db:
         db.query(WorkspaceMembership).filter_by(workspace_id=second_id).delete()
         db.commit()
-    renewed, code = service._refresh_db_sync(refresh_token)
+    renewed_pair, code = service._refresh_db_sync(refresh_token)
     assert code.name == "SUCCESS"
+    renewed = renewed_pair[0]
     assert (
         jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["workspace_id"]
         == initial["workspace_id"]

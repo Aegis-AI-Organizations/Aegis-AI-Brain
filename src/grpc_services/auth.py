@@ -29,6 +29,7 @@ from utils.token_utils import generate_agent_token, generate_opaque_token, hash_
 from utils.email_utils import send_password_reset_email
 from utils.device_utils import parse_user_agent
 from utils.geoip_utils import lookup_geoip
+from services.session_revocation import mark_session_revoked
 from services.email_service import EmailService, create_email_service
 from grpc_services.utils import with_identity
 
@@ -621,24 +622,89 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 .first()
             )
 
-            if not token_entry or token_entry.revoked or token_entry.is_expired:
+            if not token_entry or token_entry.is_expired:
                 return None, AuthErrorCode.INVALID_TOKEN
 
             user = token_entry.user
-            if not user.is_active:
+            if user is None or not user.is_active:
                 return None, AuthErrorCode.INVALID_TOKEN
-            token = self._access_token_for_user(db, user)
-            if token is None:
+
+            now = datetime.now(timezone.utc)
+
+            if token_entry.session_id is None:
+                # Legacy token minted before sessions existed: backfill a bare session.
+                legacy_session = UserSession(id=uuid.uuid4(), user_id=user.id)
+                db.add(legacy_session)
+                db.flush()
+                token_entry.session = legacy_session
+                token_entry.session_id = legacy_session.id
+
+            session = token_entry.session
+            if session is None or session.revoked_at is not None:
+                return None, AuthErrorCode.INVALID_TOKEN
+
+            if token_entry.revoked is True:
+                successor = token_entry.replaced_by
+                in_grace = False
+                if successor is not None:
+                    rotated_at = successor.created_at
+                    if rotated_at.tzinfo is None:
+                        rotated_at = rotated_at.replace(tzinfo=timezone.utc)
+                    in_grace = now - rotated_at <= timedelta(seconds=10)
+                if not in_grace:
+                    # Reuse of an already-rotated token: treat as theft, kill session.
+                    session.revoked_at = now
+                    session.revoke_reason = "reuse_detected"
+                    db.query(RefreshToken).filter(
+                        RefreshToken.session_id == session.id,
+                        RefreshToken.revoked.is_(False),
+                    ).update({RefreshToken.revoked: True}, synchronize_session=False)
+                    mark_session_revoked(str(session.id))
+                    db.add(
+                        AuditLog(
+                            user_id=user.id,
+                            workspace_id=user.workspace_id,
+                            action="session.reuse_detected",
+                            target_type="session",
+                            target_id=str(session.id),
+                        )
+                    )
+                    db.commit()
+                    return None, AuthErrorCode.INVALID_TOKEN
+
+            # Normal rotation (also the grace-window retry path).
+            if not token_entry.revoked:
+                token_entry.revoked = True
+            if token_entry.replaced_at is None:
+                token_entry.replaced_at = now
+
+            new_raw = str(uuid.uuid4())
+            new_token = RefreshToken(
+                id=uuid.uuid4(),
+                user_id=user.id,
+                token_hash=self._hash_token(new_raw),
+                session_id=session.id,
+                expires_at=token_entry.expires_at,
+            )
+            db.add(new_token)
+            db.flush()
+            token_entry.replaced_by_id = new_token.id
+
+            session.last_active_at = now
+            access_token = self._access_token_for_user(
+                db, user, session_id=str(session.id)
+            )
+            if access_token is None:
                 return None, AuthErrorCode.INVALID_TOKEN
             db.commit()
-            return token, AuthErrorCode.SUCCESS
+            return (access_token, new_raw), AuthErrorCode.SUCCESS
 
     async def Refresh(
         self, request: auth_pb2.RefreshRequest, context
     ) -> auth_pb2.RefreshResponse:
         """Validates refresh token and returns a new Access token."""
         try:
-            access_token, code = await asyncio.to_thread(
+            result, code = await asyncio.to_thread(
                 self._refresh_db_sync, request.refresh_token
             )
         except Exception:
@@ -652,7 +718,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             context.set_details("Invalid or expired refresh token")
             return auth_pb2.RefreshResponse()
 
-        return auth_pb2.RefreshResponse(access_token=access_token)
+        access_token, new_refresh_token = result
+        return auth_pb2.RefreshResponse(
+            access_token=access_token, refresh_token=new_refresh_token
+        )
 
     def _get_me_db_sync(self, user_id: str, workspace_id: str, role: str):
         """Synchronous part of GetMe logic."""

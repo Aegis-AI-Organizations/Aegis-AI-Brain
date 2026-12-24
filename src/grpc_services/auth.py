@@ -19,12 +19,16 @@ from models.onboarding_invitation import OnboardingInvitation
 from models.workspace import Workspace
 from models.token_ledger import TokenLedger
 from models.refresh_token import RefreshToken
+from models.user_session import UserSession
+from models.audit_log import AuditLog
 from models.password_reset_token import PasswordResetToken
 from models.user import User, UserActivationStatus, UserRole
 from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import verify_password, hash_password
 from utils.token_utils import generate_agent_token, generate_opaque_token, hash_token
 from utils.email_utils import send_password_reset_email
+from utils.device_utils import parse_user_agent
+from utils.geoip_utils import lookup_geoip
 from services.email_service import EmailService, create_email_service
 from grpc_services.utils import with_identity
 
@@ -108,27 +112,62 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             user.workspace_id = selected.workspace_id
         return selected
 
-    def _access_token_for_user(self, db, user):
+    def _access_token_for_user(self, db, user, session_id: str | None = None):
         membership = self._active_membership(db, user)
         if user.workspace_id and membership is None:
             return None
-        return self._generate_access_token(user, membership)
+        return self._generate_access_token(user, membership, session_id=session_id)
 
-    def _create_session_tokens(self, db, user: User):
-        access_token = self._access_token_for_user(db, user)
+    def _extract_client_metadata(self, context) -> tuple[str | None, str | None]:
+        """Reads the client IP / User-Agent forwarded by the Gateway as gRPC metadata."""
+        metadata = dict(context.invocation_metadata() or ())
+        return metadata.get("client-ip"), metadata.get("client-user-agent")
+
+    def _create_session_tokens(
+        self,
+        db,
+        user: User,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> tuple[str, str]:
+        session_id = uuid.uuid4()
+        access_token = self._access_token_for_user(
+            db, user, session_id=str(session_id)
+        )
         if access_token is None:
             raise ValueError("No accessible workspace")
+        device = parse_user_agent(user_agent)
+        geo = lookup_geoip(ip_address)
+        session = UserSession(
+            id=session_id,
+            user_id=user.id,
+            device_name=device["device_name"],
+            browser=device["browser"],
+            os=device["os"],
+            ip_address=ip_address,
+            country=geo["country"],
+            city=geo["city"],
+            user_agent_raw=user_agent,
+        )
+        db.add(session)
+        db.flush()
         raw_refresh_token = str(uuid.uuid4())
         db.add(
             RefreshToken(
                 user_id=user.id,
+                session_id=session.id,
                 token_hash=self._hash_token(raw_refresh_token),
                 expires_at=datetime.now(timezone.utc) + timedelta(days=7),
             )
         )
         return access_token, raw_refresh_token
 
-    def _register_db_sync(self, request: auth_pb2.RegisterRequest):
+    def _register_db_sync(
+        self,
+        request: auth_pb2.RegisterRequest,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ):
         name = request.name.strip()
         email = request.email.strip().lower()
         if (
@@ -175,7 +214,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     TokenLedger(workspace_id=workspace.id, amount=100, reason="welcome")
                 )
                 db.flush()
-                access_token, refresh_token = self._create_session_tokens(db, user)
+                access_token, refresh_token = self._create_session_tokens(
+                    db, user, ip_address, user_agent
+                )
                 db.commit()
                 return (access_token, refresh_token), AuthErrorCode.SUCCESS
             except IntegrityError as exc:
@@ -192,8 +233,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
     async def Register(
         self, request: auth_pb2.RegisterRequest, context
     ) -> auth_pb2.RegisterResponse:
+        ip_address, user_agent = self._extract_client_metadata(context)
         try:
-            result, code = await asyncio.to_thread(self._register_db_sync, request)
+            result, code = await asyncio.to_thread(
+                self._register_db_sync, request, ip_address, user_agent
+            )
         except Exception:
             logger.exception("Unexpected error in Register RPC")
             context.set_code(grpc.StatusCode.INTERNAL)
@@ -216,18 +260,50 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             access_token=result[0], refresh_token=result[1]
         )
 
-    def _login_db_sync(self, request: auth_pb2.LoginRequest):
+    def _login_db_sync(
+        self,
+        request: auth_pb2.LoginRequest,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ):
         """Synchronous part of Login logic."""
         with self.session_factory() as db:
             user = db.query(User).filter(User.email == request.email).first()
             if not user or not verify_password(request.password, user.password_hash):
+                try:
+                    db.add(
+                        AuditLog(
+                            user_id=user.id if user else None,
+                            workspace_id=None,
+                            action="login.failed",
+                            target_type="user",
+                            target_id=request.email,
+                            ip_address=ip_address,
+                        )
+                    )
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    logger.exception("Failed to write login.failed audit log")
                 return None, AuthErrorCode.INVALID_CREDENTIALS
 
             if not user.is_active:
                 return None, AuthErrorCode.USER_INACTIVE
 
             try:
-                access_token, raw_refresh_token = self._create_session_tokens(db, user)
+                access_token, raw_refresh_token = self._create_session_tokens(
+                    db, user, ip_address, user_agent
+                )
+                db.add(
+                    AuditLog(
+                        user_id=user.id,
+                        workspace_id=user.workspace_id,
+                        action="login.success",
+                        target_type="user",
+                        target_id=str(user.id),
+                        ip_address=ip_address,
+                    )
+                )
                 db.commit()
             except Exception:
                 db.rollback()
@@ -268,7 +344,13 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             return auth_pb2.SwitchWorkspaceResponse()
         return auth_pb2.SwitchWorkspaceResponse(access_token=token)
 
-    def _setup_password_db_sync(self, invitation_token: str, new_password: str):
+    def _setup_password_db_sync(
+        self,
+        invitation_token: str,
+        new_password: str,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ):
         with self.session_factory() as db:
             invitation = (
                 db.query(OnboardingInvitation)
@@ -303,7 +385,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     agent_token = generate_agent_token()
                     user.workspace.deployment_token = hash_token(agent_token)
                 invitation.used_at = datetime.now(timezone.utc)
-                access_token, refresh_token = self._create_session_tokens(db, user)
+                access_token, refresh_token = self._create_session_tokens(
+                    db, user, ip_address, user_agent
+                )
                 db.commit()
                 return (access_token, refresh_token, agent_token), AuthErrorCode.SUCCESS
             except Exception:
@@ -461,11 +545,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         self, request: auth_pb2.SetupPasswordRequest, context
     ) -> auth_pb2.SetupPasswordResponse:
         """Activates an invited account and starts a user session."""
+        ip_address, user_agent = self._extract_client_metadata(context)
         try:
             result, code = await asyncio.to_thread(
                 self._setup_password_db_sync,
                 request.invitation_token,
                 request.new_password,
+                ip_address,
+                user_agent,
             )
         except Exception:
             logger.exception("Unexpected error in SetupPassword RPC")
@@ -496,8 +583,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         self, request: auth_pb2.LoginRequest, context
     ) -> auth_pb2.LoginResponse:
         """Authenticates user and returns Access + Refresh tokens."""
+        ip_address, user_agent = self._extract_client_metadata(context)
         try:
-            result, code = await asyncio.to_thread(self._login_db_sync, request)
+            result, code = await asyncio.to_thread(
+                self._login_db_sync, request, ip_address, user_agent
+            )
         except Exception:
             logger.exception("Unexpected error in Login RPC")
             context.set_code(grpc.StatusCode.INTERNAL)

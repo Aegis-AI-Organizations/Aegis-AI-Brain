@@ -15,6 +15,8 @@ from models.workspace import Workspace
 from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserActivationStatus, UserRole
 from models.refresh_token import RefreshToken
+from models.user_session import UserSession
+from models.audit_log import AuditLog
 from models.password_reset_token import PasswordResetToken
 from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import hash_password, verify_password
@@ -60,7 +62,8 @@ async def test_login_success(auth_service, mock_db):
 
     assert response.access_token != ""
     assert response.refresh_token != ""
-    mock_db.add.assert_called_once()
+    added_types = {type(c.args[0]) for c in mock_db.add.call_args_list}
+    assert added_types == {UserSession, RefreshToken, AuditLog}
     mock_db.commit.assert_called_once()
 
 
@@ -116,6 +119,99 @@ async def test_login_db_error(auth_service, mock_db):
     context.set_code.assert_called_with(grpc.StatusCode.INTERNAL)
     mock_db.rollback.assert_called_once()
     assert response.access_token == ""
+
+
+CHROME_MAC_UA = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+def _login_user():
+    return User(
+        id=uuid.uuid4(),
+        email="a@b.com",
+        password_hash=hash_password("pw"),
+        is_active=True,
+        workspace_id=uuid.uuid4(),
+    )
+
+
+def _give_membership(mock_db, user):
+    mock_db.query.return_value.filter.return_value.all.return_value = [
+        WorkspaceMembership(
+            user_id=user.id, workspace_id=user.workspace_id, role=UserRole.owner
+        )
+    ]
+
+
+def _added(mock_db, cls):
+    return [c.args[0] for c in mock_db.add.call_args_list if isinstance(c.args[0], cls)]
+
+
+@pytest.mark.asyncio
+async def test_login_creates_user_session_from_metadata(auth_service, mock_db):
+    user = _login_user()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    _give_membership(mock_db, user)
+    context = MagicMock()
+    context.invocation_metadata.return_value = (
+        ("client-ip", "203.0.113.5"),
+        ("client-user-agent", CHROME_MAC_UA),
+    )
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+    await auth_service.Login(request, context)
+    added_session = _added(mock_db, UserSession)[0]
+    assert added_session.ip_address == "203.0.113.5"
+    assert added_session.device_name == "Mac"
+    assert added_session.browser == "Chrome"
+
+
+@pytest.mark.asyncio
+async def test_login_without_metadata_leaves_device_fields_none(auth_service, mock_db):
+    user = _login_user()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    _give_membership(mock_db, user)
+    context = MagicMock()
+    context.invocation_metadata.return_value = ()
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+    await auth_service.Login(request, context)
+    added_session = _added(mock_db, UserSession)[0]
+    assert added_session.ip_address is None
+    assert added_session.device_name is None
+
+
+@pytest.mark.asyncio
+async def test_login_success_writes_audit_log(auth_service, mock_db):
+    user = _login_user()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    _give_membership(mock_db, user)
+    context = MagicMock()
+    context.invocation_metadata.return_value = (
+        ("client-ip", "203.0.113.5"),
+        ("client-user-agent", CHROME_MAC_UA),
+    )
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+    await auth_service.Login(request, context)
+    logs = _added(mock_db, AuditLog)
+    assert [log.action for log in logs] == ["login.success"]
+    assert logs[0].user_id == user.id
+    assert logs[0].target_id == str(user.id)
+    assert logs[0].ip_address == "203.0.113.5"
+
+
+@pytest.mark.asyncio
+async def test_login_invalid_credentials_writes_audit_log(auth_service, mock_db):
+    mock_db.query.return_value.filter.return_value.first.return_value = None
+    context = MagicMock()
+    context.invocation_metadata.return_value = (("client-ip", "203.0.113.5"),)
+    request = auth_pb2.LoginRequest(email="wrong@example.com", password="any")
+    await auth_service.Login(request, context)
+    logs = _added(mock_db, AuditLog)
+    assert [log.action for log in logs] == ["login.failed"]
+    assert logs[0].user_id is None
+    assert logs[0].target_id == "wrong@example.com"
+    assert logs[0].ip_address == "203.0.113.5"
+    mock_db.commit.assert_called_once()
 
 
 @pytest.mark.asyncio

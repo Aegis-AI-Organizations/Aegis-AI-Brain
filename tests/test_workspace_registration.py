@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import aegis.v2.auth_pb2 as auth_pb2
 from config.config import JWT_SECRET
@@ -135,7 +135,7 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
         db.commit()
         second_id = second.id
     switched, code = service._switch_workspace_db_sync(
-        str(initial["sub"]), str(second_id)
+        str(initial["sub"]), str(second_id), initial["session_id"]
     )
     assert code.name == "SUCCESS"
     claims = jwt.decode(switched, JWT_SECRET, algorithms=["HS256"])
@@ -163,7 +163,7 @@ def test_login_refresh_and_switch_use_current_workspace_role(registration_db):
         == initial["workspace_id"]
     )
     denied, code = service._switch_workspace_db_sync(
-        str(initial["sub"]), str(second_id)
+        str(initial["sub"]), str(second_id), initial["session_id"]
     )
     assert denied is None and code.name == "FORBIDDEN"
 
@@ -205,6 +205,101 @@ async def test_old_jwt_uses_current_membership_and_rejects_removed_user(
     assert result is not continuation.return_value
 
 
+class _FakeRedis:
+    """In-memory stand-in so the real session_revocation functions run."""
+
+    def __init__(self):
+        self.keys = {}
+
+    def setex(self, key, _ttl, value):
+        self.keys[key] = value
+
+    def exists(self, key):
+        return int(key in self.keys)
+
+
+@pytest.mark.asyncio
+async def test_switched_workspace_token_stays_bound_to_revocable_session(
+    registration_db,
+):
+    service = AuthService()
+    service._session_factory = registration_db
+    register(service)
+    (login_token, _), code = service._login_db_sync(
+        auth_pb2.LoginRequest(email="solo@example.com", password="strong-password-123")
+    )
+    assert code.name == "SUCCESS"
+    login_claims = jwt.decode(login_token, JWT_SECRET, algorithms=["HS256"])
+    session_id = login_claims["session_id"]
+    assert session_id
+    with Session(registration_db.kw["bind"]) as db:
+        shared = Workspace(name="Team", visibility="shared", token_balance=0)
+        db.add(shared)
+        db.flush()
+        db.add(
+            WorkspaceMembership(
+                user_id=uuid.UUID(login_claims["sub"]),
+                workspace_id=shared.id,
+                role=UserRole.viewer,
+            )
+        )
+        db.commit()
+        shared_id = str(shared.id)
+
+    interceptor = AuthInterceptor()
+    interceptor._session_factory = registration_db
+    continuation = AsyncMock(
+        return_value=MagicMock(request_streaming=False, response_streaming=False)
+    )
+
+    def details(token):
+        return MagicMock(
+            method="/aegis.v2.AuthService/SwitchWorkspace",
+            invocation_metadata=[("authorization", f"Bearer {token}")],
+        )
+
+    fake_redis = _FakeRedis()
+    with patch("services.session_revocation._redis_client", return_value=fake_redis):
+        await interceptor.intercept_service(continuation, details(login_token))
+        assert verified_identity.get()["session_id"] == session_id
+        response = await service.SwitchWorkspace(
+            auth_pb2.SwitchWorkspaceRequest(workspace_id=shared_id), MagicMock()
+        )
+        switched = response.access_token
+        switched_claims = jwt.decode(switched, JWT_SECRET, algorithms=["HS256"])
+        assert switched_claims["workspace_id"] == shared_id
+        assert switched_claims["session_id"] == session_id
+
+        # The switched token resolves to the same session (so it is "current").
+        await interceptor.intercept_service(continuation, details(switched))
+        assert verified_identity.get()["session_id"] == session_id
+
+        revoke_code = service._revoke_session_db_sync(login_claims["sub"], session_id)
+        assert revoke_code.name == "SUCCESS"
+
+        result = await interceptor.intercept_service(continuation, details(switched))
+        assert verified_identity.get() is None
+        assert result is not continuation.return_value
+
+    # Even if Redis lost the mark, a revoked session cannot mint new tokens.
+    denied, code = service._switch_workspace_db_sync(
+        login_claims["sub"], shared_id, session_id
+    )
+    assert denied is None and code.name == "FORBIDDEN"
+
+
+def test_switch_workspace_rejects_sessionless_or_foreign_session(registration_db):
+    service = AuthService()
+    service._session_factory = registration_db
+    (token, _), _ = register(service)
+    claims = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+    for bad_session in (None, "not-a-uuid", str(uuid.uuid4())):
+        denied, code = service._switch_workspace_db_sync(
+            claims["sub"], claims["workspace_id"], bad_session
+        )
+        assert denied is None and code.name == "FORBIDDEN"
+
+
 @pytest.mark.asyncio
 async def test_get_me_reports_workspace_from_access_token(registration_db):
     service = AuthService()
@@ -224,7 +319,7 @@ async def test_get_me_reports_workspace_from_access_token(registration_db):
         )
         db.commit()
         shared_id = str(shared.id)
-    service._switch_workspace_db_sync(claims["sub"], shared_id)
+    service._switch_workspace_db_sync(claims["sub"], shared_id, claims["session_id"])
     identity_token = verified_identity.set(
         {
             "user_id": claims["sub"],

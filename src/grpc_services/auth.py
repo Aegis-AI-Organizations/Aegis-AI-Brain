@@ -313,28 +313,50 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
             return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
 
-    def _switch_workspace_db_sync(self, user_id: str, workspace_id: str):
+    def _switch_workspace_db_sync(
+        self, user_id: str, workspace_id: str, session_id: str | None
+    ):
         try:
             user_uuid = uuid.UUID(user_id)
             workspace_uuid = uuid.UUID(workspace_id)
         except ValueError:
             return None, AuthErrorCode.INVALID_INPUT
+        # The new token must stay bound to the caller's session, otherwise it
+        # escapes revocation. Sessionless (pre-session) tokens must refresh first.
+        try:
+            session_uuid = uuid.UUID(str(session_id)) if session_id else None
+        except ValueError:
+            session_uuid = None
+        if session_uuid is None:
+            return None, AuthErrorCode.FORBIDDEN
         with self.session_factory() as db:
             user = db.get(User, user_uuid)
             if not user or not user.is_active:
+                return None, AuthErrorCode.FORBIDDEN
+            session = db.get(UserSession, session_uuid)
+            if (
+                session is None
+                or session.user_id != user_uuid
+                or session.revoked_at is not None
+            ):
                 return None, AuthErrorCode.FORBIDDEN
             membership = db.get(WorkspaceMembership, (user_uuid, workspace_uuid))
             if not membership:
                 return None, AuthErrorCode.FORBIDDEN
             user.workspace_id = membership.workspace_id
-            token = self._generate_access_token(user, membership)
+            token = self._generate_access_token(
+                user, membership, session_id=str(session.id)
+            )
             db.commit()
             return token, AuthErrorCode.SUCCESS
 
     @with_identity(verified_only=True)
     async def SwitchWorkspace(self, request, context, identity):
         token, code = await asyncio.to_thread(
-            self._switch_workspace_db_sync, identity["user_id"], request.workspace_id
+            self._switch_workspace_db_sync,
+            identity["user_id"],
+            request.workspace_id,
+            identity.get("session_id"),
         )
         if code != AuthErrorCode.SUCCESS:
             context.set_code(

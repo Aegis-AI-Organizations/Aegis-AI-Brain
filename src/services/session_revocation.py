@@ -7,6 +7,11 @@ from config.config import REDIS_HOST, REDIS_PASSWORD, REDIS_PORT
 logger = logging.getLogger(__name__)
 
 SESSION_REVOCATION_TTL_SECONDS = 900
+# This check sits on every authenticated call: a hung Redis must fail fast
+# (and then open) instead of blocking worker threads.
+REDIS_SOCKET_TIMEOUT_SECONDS = 0.2
+
+_client: redis.Redis | None = None
 
 
 def revoked_session_key(session_id: str) -> str:
@@ -14,12 +19,18 @@ def revoked_session_key(session_id: str) -> str:
 
 
 def _redis_client():
-    return redis.Redis(
-        host=REDIS_HOST,
-        port=int(REDIS_PORT),
-        decode_responses=True,
-        **({"password": REDIS_PASSWORD} if REDIS_PASSWORD else {}),
-    )
+    """Shared client (one connection pool), created lazily on first use."""
+    global _client
+    if _client is None:
+        _client = redis.Redis(
+            host=REDIS_HOST,
+            port=int(REDIS_PORT),
+            decode_responses=True,
+            socket_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+            socket_connect_timeout=REDIS_SOCKET_TIMEOUT_SECONDS,
+            **({"password": REDIS_PASSWORD} if REDIS_PASSWORD else {}),
+        )
+    return _client
 
 
 def mark_session_revoked(session_id: str) -> None:

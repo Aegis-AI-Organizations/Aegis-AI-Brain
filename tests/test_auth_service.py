@@ -1260,3 +1260,96 @@ async def test_revoke_other_sessions_commits_even_if_redis_marking_fails(
     assert response.revoked_count == 2
     assert all(s.revoked_at is not None for s in others)
     mock_db.commit.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# UpdatePassword / Logout session revocation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_update_password_revokes_other_sessions_keeps_current(
+    auth_service, mock_db
+):
+    user = _login_user()
+    user.password_hash = hash_password("old-password")
+    current = _make_session(user.id)
+    other = _make_session(user.id)
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    # The revoke query excludes the current session, so only `other` comes back.
+    mock_db.query.return_value.filter.return_value.all.return_value = [other]
+    identity = _identity(user.id, current.id)
+    identity["workspace_id"] = str(user.workspace_id)
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
+        "grpc_services.auth.mark_session_revoked"
+    ) as mock_mark:
+        mock_get_id.return_value = identity
+        response = await auth_service.UpdatePassword(
+            auth_pb2.UpdatePasswordRequest(
+                old_password="old-password", new_password="new-password-123"
+            ),
+            MagicMock(),
+        )
+
+    assert response.success is True
+    assert verify_password("new-password-123", user.password_hash)
+    assert other.revoked_at is not None
+    assert other.revoke_reason == "password_change"
+    assert current.revoked_at is None
+    mock_mark.assert_called_once_with(str(other.id))
+    audits = {a.action: a for a in _added(mock_db, AuditLog)}
+    assert "password.changed" in audits
+    changed = audits["password.changed"]
+    assert changed.user_id == user.id
+    assert changed.workspace_id == user.workspace_id
+    assert changed.target_type == "user"
+    assert changed.target_id == str(user.id)
+    mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_logout_revokes_whole_session_not_just_one_token(auth_service, mock_db):
+    user_id = uuid.uuid4()
+    session = _make_session(user_id)
+    token = RefreshToken(
+        token_hash="hash", revoked=False, user_id=user_id, session_id=session.id
+    )
+    mock_db.query.return_value.filter.return_value.first.return_value = token
+    mock_db.get.return_value = session
+
+    with patch("grpc_services.auth.mark_session_revoked") as mock_mark:
+        response = await auth_service.Logout(
+            auth_pb2.LogoutRequest(refresh_token="token"), MagicMock()
+        )
+
+    assert response.success is True
+    assert session.revoked_at is not None
+    assert session.revoke_reason == "user_logout"
+    mock_mark.assert_called_once_with(str(session.id))
+    # All refresh tokens of the session are revoked with one bulk UPDATE.
+    mock_db.query.return_value.filter.return_value.update.assert_called_once_with(
+        {RefreshToken.revoked: True}, synchronize_session=False
+    )
+    mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_logout_legacy_token_without_session_revokes_only_that_token(
+    auth_service, mock_db
+):
+    token = RefreshToken(
+        token_hash="hash", revoked=False, user_id=uuid.uuid4(), session_id=None
+    )
+    mock_db.query.return_value.filter.return_value.first.return_value = token
+
+    with patch("grpc_services.auth.mark_session_revoked") as mock_mark:
+        response = await auth_service.Logout(
+            auth_pb2.LogoutRequest(refresh_token="token"), MagicMock()
+        )
+
+    assert response.success is True
+    assert token.revoked is True
+    mock_mark.assert_not_called()
+    mock_db.get.assert_not_called()
+    mock_db.commit.assert_called_once()

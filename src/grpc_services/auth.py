@@ -802,6 +802,15 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return AuthErrorCode.SUCCESS  # Idempotent
 
             try:
+                session = (
+                    db.get(UserSession, token_entry.session_id)
+                    if token_entry.session_id is not None
+                    else None
+                )
+                if session is not None and session.revoked_at is None:
+                    # Kills the session and ALL its refresh tokens.
+                    self._revoke_one_session(db, session, "user_logout")
+                # Legacy / already-revoked session: revoke just this token.
                 token_entry.revoked = True
                 db.commit()
             except Exception:
@@ -907,7 +916,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         return auth_pb2.UpdateEmailResponse(success=True)
 
     def _update_password_db_sync(
-        self, user_id: str, old_pwd: str, new_pwd: str
+        self,
+        user_id: str,
+        old_pwd: str,
+        new_pwd: str,
+        current_session_id=None,
+        workspace_id=None,
     ) -> AuthErrorCode:
         with self.session_factory() as db:
             user = db.query(User).filter(User.id == user_id).first()
@@ -919,6 +933,18 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
             try:
                 user.password_hash = hash_password(new_pwd)
+                self._revoke_sessions_sync(
+                    db, user_id, current_session_id, "password_change"
+                )
+                db.add(
+                    AuditLog(
+                        user_id=uuid.UUID(user_id),
+                        workspace_id=uuid.UUID(workspace_id) if workspace_id else None,
+                        action="password.changed",
+                        target_type="user",
+                        target_id=user_id,
+                    )
+                )
                 db.commit()
                 return AuthErrorCode.SUCCESS
             except Exception:
@@ -935,6 +961,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             user_id,
             request.old_password,
             request.new_password,
+            identity.get("session_id"),
+            identity.get("workspace_id"),
         )
         if code == AuthErrorCode.INVALID_CREDENTIALS:
             context.set_code(grpc.StatusCode.UNAUTHENTICATED)

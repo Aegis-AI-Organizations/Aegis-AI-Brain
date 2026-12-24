@@ -8,6 +8,7 @@ from config.db import get_session_factory
 from grpc_services.utils import verified_identity
 from models.user import User, UserRole
 from models.workspace_membership import WorkspaceMembership
+from services.session_revocation import is_session_revoked
 
 logger = logging.getLogger("aegis_brain_auth")
 
@@ -41,6 +42,9 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                 user = db.get(User, user_id)
                 if not user or not user.is_active:
                     return None
+                session_id = payload.get("session_id")
+                if session_id and is_session_revoked(session_id):
+                    return None
                 if (
                     user.role
                     in {
@@ -57,6 +61,7 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                         "user_id": str(user_id),
                         "workspace_id": str(workspace_id),
                         "role": user.role.value,
+                        "session_id": session_id,
                     }
                 membership = db.get(WorkspaceMembership, (user_id, workspace_id))
                 if membership:
@@ -64,6 +69,7 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
                         "user_id": str(user_id),
                         "workspace_id": str(workspace_id),
                         "role": membership.role.value,
+                        "session_id": session_id,
                     }
         except (KeyError, ValueError, TypeError):
             return None

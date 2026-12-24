@@ -60,7 +60,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             self._session_factory = get_session_factory()
         return self._session_factory
 
-    def _generate_access_token(self, user: User, membership=None) -> str:
+    def _generate_access_token(
+        self, user: User, membership=None, session_id: str | None = None
+    ) -> str:
         """Generates a JWT Access Token valid for 15 minutes."""
         payload = {
             "sub": str(user.id),
@@ -71,6 +73,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             "role": membership.role if membership else user.role,
             "iat": datetime.now(timezone.utc),
             "exp": datetime.now(timezone.utc) + timedelta(minutes=15),
+            "session_id": session_id,
         }
         return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
 

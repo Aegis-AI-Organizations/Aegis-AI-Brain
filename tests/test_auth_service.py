@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import grpc
 from datetime import datetime, timedelta, timezone
 import hashlib
+import jwt
 import uuid
 
 from grpc_services.auth import AuthService
@@ -780,3 +781,27 @@ async def test_reset_password_expired_token(auth_service, mock_db):
     context.set_code.assert_called_with(grpc.StatusCode.UNAUTHENTICATED)
     context.set_details.assert_called_with(INVALID_RESET_DETAILS)
     assert user.password_hash == old_hash
+
+
+def test_generate_access_token_includes_session_id(auth_service):
+    user = User(
+        id=uuid.uuid4(),
+        email="a@b.com",
+        role=UserRole.owner,
+        workspace_id=uuid.uuid4(),
+    )
+    token = auth_service._generate_access_token(user, session_id="session-xyz")
+    payload = jwt.decode(token, options={"verify_signature": False})
+    assert payload["session_id"] == "session-xyz"
+
+
+def test_generate_access_token_session_id_optional(auth_service):
+    user = User(
+        id=uuid.uuid4(),
+        email="a@b.com",
+        role=UserRole.owner,
+        workspace_id=uuid.uuid4(),
+    )
+    token = auth_service._generate_access_token(user)
+    payload = jwt.decode(token, options={"verify_signature": False})
+    assert payload.get("session_id") is None

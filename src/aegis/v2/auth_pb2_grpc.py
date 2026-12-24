@@ -80,6 +80,21 @@ class AuthServiceStub(object):
                 request_serializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordResponse.FromString,
                 _registered_method=True)
+        self.ListSessions = channel.unary_unary(
+                '/aegis.v2.AuthService/ListSessions',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.ListSessionsRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.ListSessionsResponse.FromString,
+                _registered_method=True)
+        self.RevokeSession = channel.unary_unary(
+                '/aegis.v2.AuthService/RevokeSession',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.RevokeSessionRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.RevokeSessionResponse.FromString,
+                _registered_method=True)
+        self.RevokeOtherSessions = channel.unary_unary(
+                '/aegis.v2.AuthService/RevokeOtherSessions',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsResponse.FromString,
+                _registered_method=True)
 
 
 class AuthServiceServicer(object):
@@ -165,8 +180,7 @@ class AuthServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def ForgotPassword(self, request, context):
-        """ForgotPassword always returns success; it never reveals whether the
-        email exists. The email is only sent when a matching account is found.
+        """ForgotPassword always returns success; it never reveals whether the email exists.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -175,6 +189,24 @@ class AuthServiceServicer(object):
     def ResetPassword(self, request, context):
         """ResetPassword consumes a one-time reset token and sets a new password.
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListSessions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RevokeSession(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def RevokeOtherSessions(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -246,6 +278,21 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     servicer.ResetPassword,
                     request_deserializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordRequest.FromString,
                     response_serializer=aegis_dot_v2_dot_auth__pb2.ResetPasswordResponse.SerializeToString,
+            ),
+            'ListSessions': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListSessions,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.ListSessionsRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.ListSessionsResponse.SerializeToString,
+            ),
+            'RevokeSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.RevokeSession,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.RevokeSessionRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.RevokeSessionResponse.SerializeToString,
+            ),
+            'RevokeOtherSessions': grpc.unary_unary_rpc_method_handler(
+                    servicer.RevokeOtherSessions,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -600,6 +647,87 @@ class AuthService(object):
             '/aegis.v2.AuthService/ResetPassword',
             aegis_dot_v2_dot_auth__pb2.ResetPasswordRequest.SerializeToString,
             aegis_dot_v2_dot_auth__pb2.ResetPasswordResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListSessions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/ListSessions',
+            aegis_dot_v2_dot_auth__pb2.ListSessionsRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.ListSessionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RevokeSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/RevokeSession',
+            aegis_dot_v2_dot_auth__pb2.RevokeSessionRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.RevokeSessionResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RevokeOtherSessions(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/RevokeOtherSessions',
+            aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsResponse.FromString,
             options,
             channel_credentials,
             insecure,

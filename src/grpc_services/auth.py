@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import asyncio
 import grpc
 import jwt
+import pyotp
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
@@ -28,6 +29,7 @@ from models.workspace_membership import WorkspaceMembership
 from models.workspace_invitation import WorkspaceInvitation
 from services.notifications import invitation_received_payload, notify_users
 from utils.auth_utils import verify_password, hash_password
+from utils.totp_crypto import encrypt_secret
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
     generate_agent_token,
@@ -1091,6 +1093,48 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return auth_pb2.RemoveAvatarResponse(success=False)
         return auth_pb2.RemoveAvatarResponse(success=True)
+
+    # ------------------------------------------------------------------
+    # TOTP / 2FA
+    # ------------------------------------------------------------------
+
+    def _start_totp_enrollment_db_sync(self, user_id: str):
+        with self.session_factory() as db:
+            user = db.query(User).filter(User.id == user_id).first()
+            if not user:
+                return AuthErrorCode.USER_NOT_FOUND, None, None
+
+            secret = pyotp.random_base32()
+            otpauth_uri = pyotp.totp.TOTP(secret).provisioning_uri(
+                name=user.email, issuer_name="Aegis AI"
+            )
+            try:
+                user.totp_secret_encrypted = encrypt_secret(secret)
+                db.commit()
+                return AuthErrorCode.SUCCESS, secret, otpauth_uri
+            except Exception:
+                db.rollback()
+                return AuthErrorCode.DB_ERROR, None, None
+
+    @with_identity(verified_only=True)
+    async def StartTotpEnrollment(
+        self, request: auth_pb2.StartTotpEnrollmentRequest, context, identity
+    ) -> auth_pb2.StartTotpEnrollmentResponse:
+        user_id = identity["user_id"]
+        code, secret, otpauth_uri = await asyncio.to_thread(
+            self._start_totp_enrollment_db_sync, user_id
+        )
+        if code == AuthErrorCode.USER_NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("User not found")
+            return auth_pb2.StartTotpEnrollmentResponse()
+        elif code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return auth_pb2.StartTotpEnrollmentResponse()
+
+        return auth_pb2.StartTotpEnrollmentResponse(
+            secret=secret, otpauth_uri=otpauth_uri
+        )
 
     # ------------------------------------------------------------------
     # Session management

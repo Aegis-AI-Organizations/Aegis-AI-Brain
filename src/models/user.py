@@ -4,7 +4,17 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 from typing import List, Optional, TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, String, Boolean, DateTime, text, Enum, Text
+from sqlalchemy import (
+    ForeignKey,
+    String,
+    Boolean,
+    DateTime,
+    text,
+    Enum,
+    Text,
+    LargeBinary,
+    Integer,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from models.base import Base
@@ -70,6 +80,15 @@ class User(Base):
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
         default=lambda: datetime.now(timezone.utc),
+    )
+    totp_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary, nullable=True
+    )
+    totp_enabled_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    totp_last_used_step: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
     )
 
     workspace: Mapped[Optional[Workspace]] = relationship(

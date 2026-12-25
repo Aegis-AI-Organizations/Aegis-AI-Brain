@@ -55,3 +55,13 @@ def test_session_indexes_migration():
     assert (
         '"ix_refresh_tokens_session_id", "refresh_tokens", ["session_id"]' in migration
     )
+
+
+def test_user_totp_migration_adds_columns():
+    migration = Path("alembic/versions/20261228_0001_user_totp.py").read_text()
+
+    assert 'down_revision = "20261227_0001"' in migration
+    assert '"totp_secret_encrypted", sa.LargeBinary(), nullable=True' in migration
+    assert '"totp_enabled_at", sa.DateTime(timezone=True), nullable=True' in migration
+    assert '"totp_last_used_step", sa.Integer(), nullable=True' in migration
+

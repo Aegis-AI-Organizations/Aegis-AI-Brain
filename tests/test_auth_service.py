@@ -1676,3 +1676,38 @@ async def test_register_backfills_pending_invitations():
             "invited_by_email": "owner@example.com",
         }
     engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# GetMe / totp_enabled
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_me_reports_totp_enabled_state(auth_service, mock_db):
+    enabled_user = _active_user()
+    enabled_user.totp_enabled_at = datetime.now(timezone.utc)
+    disabled_user = _active_user()
+    assert disabled_user.totp_enabled_at is None
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id:
+        mock_get_id.return_value = _identity(enabled_user.id)
+        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = (
+            enabled_user
+        )
+        mock_db.get.return_value = enabled_user.workspace
+        enabled_response = await auth_service.GetMe(
+            auth_pb2.GetMeRequest(), MagicMock()
+        )
+
+        mock_get_id.return_value = _identity(disabled_user.id)
+        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = (
+            disabled_user
+        )
+        mock_db.get.return_value = disabled_user.workspace
+        disabled_response = await auth_service.GetMe(
+            auth_pb2.GetMeRequest(), MagicMock()
+        )
+
+    assert enabled_response.totp_enabled is True
+    assert disabled_response.totp_enabled is False

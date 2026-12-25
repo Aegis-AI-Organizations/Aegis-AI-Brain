@@ -863,6 +863,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "workspace_id": workspace_id,
                 "company_name": workspace.name if workspace else "",
                 "workspace_visibility": workspace.visibility if workspace else "",
+                "totp_enabled": user.totp_enabled_at is not None,
             }
 
             return user_data, AuthErrorCode.SUCCESS
@@ -899,6 +900,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             company_name=user["company_name"],
             avatar_url=user["avatar_url"],
             workspace_visibility=user["workspace_visibility"],
+            totp_enabled=user["totp_enabled"],
         )
 
     def _logout_db_sync(self, refresh_token: str) -> AuthErrorCode:

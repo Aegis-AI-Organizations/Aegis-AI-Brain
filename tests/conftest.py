@@ -9,6 +9,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../s
 # This prevents collection errors after hardening config.py and db.py.
 if not os.getenv("JWT_SECRET"):
     os.environ["JWT_SECRET"] = "ci-test-secret-should-not-be-used-in-prod"
+if not os.getenv("TOTP_ENCRYPTION_KEY"):
+    os.environ["TOTP_ENCRYPTION_KEY"] = "lF8BS1CIEsXITw13JvAXp5nOG5sCAKlggK_Mq7emo7g="
 if not os.getenv("POSTGRES_PASSWORD"):
     os.environ["POSTGRES_PASSWORD"] = "dummy-password-for-tests"
 

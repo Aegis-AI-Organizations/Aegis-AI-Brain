@@ -62,6 +62,7 @@ SQLALCHEMY_ECHO = os.getenv("SQLALCHEMY_ECHO", "False").lower() == "true"
 
 # Authentication
 JWT_SECRET = os.getenv("JWT_SECRET")
+TOTP_ENCRYPTION_KEY = os.getenv("TOTP_ENCRYPTION_KEY")
 
 # MinIO Configuration
 MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "minio:9000")
@@ -115,3 +116,22 @@ if not JWT_SECRET:
         )
     else:
         raise RuntimeError("JWT_SECRET must be set in production environments.")
+
+# In production, we strictly require TOTP_ENCRYPTION_KEY for security.
+if not TOTP_ENCRYPTION_KEY:
+    _ENV = os.getenv("ENV", "").lower()
+    _DEBUG = os.getenv("DEBUG", "").lower() == "true"
+    _CI = os.getenv("CI", "").lower() == "true"
+    _TESTING = "pytest" in os.getenv("PYTEST_CURRENT_TEST", "") or _CI
+
+    if _ENV == "dev" or _DEBUG or _TESTING:
+        # Developers should set this in their .env file (see .env.example)
+        # We only allow it to be missing here if we are in a lower environment.
+        TOTP_ENCRYPTION_KEY = "lF8BS1CIEsXITw13JvAXp5nOG5sCAKlggK_Mq7emo7g="
+        logging.getLogger(__name__).warning(
+            "TOTP_ENCRYPTION_KEY not set. Using default insecure secret for development."
+        )
+    else:
+        raise RuntimeError(
+            "TOTP_ENCRYPTION_KEY must be set in production environments."
+        )

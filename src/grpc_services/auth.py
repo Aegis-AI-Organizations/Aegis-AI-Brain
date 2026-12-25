@@ -31,6 +31,7 @@ from services.notifications import invitation_received_payload, notify_users
 from utils.auth_utils import verify_password, hash_password
 from utils.totp_crypto import encrypt_secret
 from utils.totp_verify import verify_and_consume_totp_code
+from services.totp_rate_limit import is_totp_locked, register_totp_failure
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
     generate_agent_token,
@@ -76,6 +77,7 @@ class AuthErrorCode(enum.Enum):
     INVALID_INPUT = 7
     FORBIDDEN = 8
     REQUIRES_TOTP = 9
+    RATE_LIMITED = 10
 
 
 class AuthService(auth_pb2_grpc.AuthServiceServicer):
@@ -1295,6 +1297,118 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             return auth_pb2.DisableTotpResponse(success=False)
 
         return auth_pb2.DisableTotpResponse(success=True)
+
+    def _verify_totp_login_db_sync(
+        self,
+        request: auth_pb2.VerifyTotpLoginRequest,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ):
+        ip_address = _sanitize_ip(ip_address)
+        try:
+            payload = jwt.decode(request.mfa_token, JWT_SECRET, algorithms=["HS256"])
+        except jwt.PyJWTError:
+            return None, AuthErrorCode.INVALID_TOKEN
+
+        if payload.get("typ") != "mfa_challenge":
+            return None, AuthErrorCode.INVALID_TOKEN
+
+        jti = payload["jti"]
+        if is_totp_locked(jti):
+            return None, AuthErrorCode.RATE_LIMITED
+
+        try:
+            user_uuid = uuid.UUID(payload["sub"])
+        except (ValueError, TypeError, KeyError):
+            return None, AuthErrorCode.INVALID_TOKEN
+
+        with self.session_factory() as db:
+            user = db.query(User).filter(User.id == user_uuid).first()
+            if not user:
+                return None, AuthErrorCode.INVALID_TOKEN
+
+            if not verify_and_consume_totp_code(user, request.code):
+                try:
+                    register_totp_failure(jti)
+                except Exception:
+                    logger.warning(
+                        "Failed to register TOTP failure for jti %s", jti
+                    )
+                try:
+                    db.add(
+                        AuditLog(
+                            action="login.totp_failed",
+                            user_id=user.id,
+                            workspace_id=None,
+                            target_type="user",
+                            target_id=str(user.id),
+                            ip_address=ip_address,
+                        )
+                    )
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    logger.exception("Failed to write login.totp_failed audit log")
+                return None, AuthErrorCode.INVALID_CREDENTIALS
+
+            try:
+                access_token, raw_refresh_token = self._create_session_tokens(
+                    db, user, ip_address, user_agent
+                )
+                db.add(
+                    AuditLog(
+                        action="login.success",
+                        user_id=user.id,
+                        workspace_id=user.workspace_id,
+                        target_type="user",
+                        target_id=str(user.id),
+                        ip_address=ip_address,
+                    )
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception(
+                    f"Database error during TOTP login for user ID: {user.id}"
+                )
+                return None, AuthErrorCode.DB_ERROR
+
+            return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
+
+    async def VerifyTotpLogin(
+        self, request: auth_pb2.VerifyTotpLoginRequest, context
+    ) -> auth_pb2.VerifyTotpLoginResponse:
+        """Exchanges an mfa_token + TOTP code for the final login tokens."""
+        ip_address, user_agent = self._extract_client_metadata(context)
+        try:
+            result, code = await asyncio.to_thread(
+                self._verify_totp_login_db_sync, request, ip_address, user_agent
+            )
+        except Exception:
+            logger.exception("Unexpected error in VerifyTotpLogin RPC")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.VerifyTotpLoginResponse()
+
+        if code != AuthErrorCode.SUCCESS:
+            if code == AuthErrorCode.INVALID_TOKEN:
+                context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+                context.set_details("Invalid or expired MFA token")
+            elif code == AuthErrorCode.RATE_LIMITED:
+                context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+                context.set_details("Too many TOTP attempts")
+            elif code == AuthErrorCode.INVALID_CREDENTIALS:
+                context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+                context.set_details("Invalid TOTP code")
+            else:
+                context.set_code(grpc.StatusCode.INTERNAL)
+                context.set_details("Internal authentication error")
+            return auth_pb2.VerifyTotpLoginResponse()
+
+        access_token, refresh_token = result
+        return auth_pb2.VerifyTotpLoginResponse(
+            access_token=access_token, refresh_token=refresh_token
+        )
 
     # ------------------------------------------------------------------
     # Session management

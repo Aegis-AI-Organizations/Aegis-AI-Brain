@@ -30,6 +30,7 @@ from models.workspace_invitation import WorkspaceInvitation
 from services.notifications import invitation_received_payload, notify_users
 from utils.auth_utils import verify_password, hash_password
 from utils.totp_crypto import encrypt_secret
+from utils.totp_verify import verify_and_consume_totp_code
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
     generate_agent_token,
@@ -1135,6 +1136,71 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         return auth_pb2.StartTotpEnrollmentResponse(
             secret=secret, otpauth_uri=otpauth_uri
         )
+
+    def _confirm_totp_enrollment_db_sync(
+        self,
+        user_id: str,
+        code: str,
+        current_session_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> AuthErrorCode:
+        with self.session_factory() as db:
+            user = db.query(User).filter(User.id == user_id).first()
+            if not user:
+                return AuthErrorCode.USER_NOT_FOUND
+            if user.totp_secret_encrypted is None:
+                return AuthErrorCode.INVALID_INPUT
+            if not verify_and_consume_totp_code(user, code):
+                return AuthErrorCode.INVALID_CREDENTIALS
+            try:
+                user.totp_enabled_at = datetime.now(timezone.utc)
+                self._revoke_sessions_sync(
+                    db, user_id, current_session_id, "totp_enabled"
+                )
+                db.add(
+                    AuditLog(
+                        user_id=uuid.UUID(user_id),
+                        workspace_id=uuid.UUID(workspace_id) if workspace_id else None,
+                        action="totp.enabled",
+                        target_type="user",
+                        target_id=user_id,
+                    )
+                )
+                db.commit()
+                return AuthErrorCode.SUCCESS
+            except Exception:
+                db.rollback()
+                return AuthErrorCode.DB_ERROR
+
+    @with_identity(verified_only=True)
+    async def ConfirmTotpEnrollment(
+        self, request: auth_pb2.ConfirmTotpEnrollmentRequest, context, identity
+    ) -> auth_pb2.ConfirmTotpEnrollmentResponse:
+        user_id = identity["user_id"]
+        code = await asyncio.to_thread(
+            self._confirm_totp_enrollment_db_sync,
+            user_id,
+            request.code,
+            identity.get("session_id"),
+            identity.get("workspace_id"),
+        )
+        if code == AuthErrorCode.USER_NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("User not found")
+            return auth_pb2.ConfirmTotpEnrollmentResponse(success=False)
+        elif code == AuthErrorCode.INVALID_INPUT:
+            context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+            context.set_details("No TOTP enrollment in progress")
+            return auth_pb2.ConfirmTotpEnrollmentResponse(success=False)
+        elif code == AuthErrorCode.INVALID_CREDENTIALS:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("Invalid TOTP code")
+            return auth_pb2.ConfirmTotpEnrollmentResponse(success=False)
+        elif code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return auth_pb2.ConfirmTotpEnrollmentResponse(success=False)
+
+        return auth_pb2.ConfirmTotpEnrollmentResponse(success=True)
 
     # ------------------------------------------------------------------
     # Session management

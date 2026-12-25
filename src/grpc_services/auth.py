@@ -75,6 +75,7 @@ class AuthErrorCode(enum.Enum):
     EMAIL_EXISTS = 6
     INVALID_INPUT = 7
     FORBIDDEN = 8
+    REQUIRES_TOTP = 9
 
 
 class AuthService(auth_pb2_grpc.AuthServiceServicer):
@@ -347,6 +348,19 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
             if not user.is_active:
                 return None, AuthErrorCode.USER_INACTIVE
+
+            if user.totp_enabled_at is not None:
+                mfa_token = jwt.encode(
+                    {
+                        "sub": str(user.id),
+                        "typ": "mfa_challenge",
+                        "jti": str(uuid.uuid4()),
+                        "exp": datetime.now(timezone.utc) + timedelta(minutes=2),
+                    },
+                    JWT_SECRET,
+                    algorithm="HS256",
+                )
+                return mfa_token, AuthErrorCode.REQUIRES_TOTP
 
             try:
                 access_token, raw_refresh_token = self._create_session_tokens(
@@ -691,6 +705,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details("Internal service error")
             return auth_pb2.LoginResponse()
+
+        if code == AuthErrorCode.REQUIRES_TOTP:
+            mfa_token = result
+            return auth_pb2.LoginResponse(requires_totp=True, mfa_token=mfa_token)
 
         if code != AuthErrorCode.SUCCESS:
             if code == AuthErrorCode.INVALID_CREDENTIALS:

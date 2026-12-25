@@ -212,6 +212,63 @@ async def test_login_invalid_credentials_writes_audit_log(auth_service, mock_db)
     mock_db.commit.assert_called_once()
 
 
+def _login_user_with_totp():
+    user = _login_user()
+    user.totp_enabled_at = datetime.now(timezone.utc)
+    return user
+
+
+@pytest.mark.asyncio
+async def test_login_with_totp_enabled_returns_challenge_not_tokens(
+    auth_service, mock_db
+):
+    user = _login_user_with_totp()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    context = MagicMock()
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+
+    response = await auth_service.Login(request, context)
+
+    assert response.requires_totp is True
+    assert response.access_token == ""
+    assert response.refresh_token == ""
+    assert response.mfa_token != ""
+
+
+@pytest.mark.asyncio
+async def test_login_with_totp_enabled_does_not_create_a_session(
+    auth_service, mock_db
+):
+    user = _login_user_with_totp()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    context = MagicMock()
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+
+    await auth_service.Login(request, context)
+
+    mock_db.add.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_login_with_totp_enabled_mfa_token_has_expected_claims(
+    auth_service, mock_db
+):
+    from config.config import JWT_SECRET
+
+    user = _login_user_with_totp()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    context = MagicMock()
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+
+    response = await auth_service.Login(request, context)
+
+    payload = jwt.decode(response.mfa_token, JWT_SECRET, algorithms=["HS256"])
+    assert payload["typ"] == "mfa_challenge"
+    assert payload["sub"] == str(user.id)
+    assert "jti" in payload
+
+
 @pytest.mark.asyncio
 async def test_refresh_success(auth_service, mock_db):
     user = User(

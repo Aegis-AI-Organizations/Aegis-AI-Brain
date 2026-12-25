@@ -341,6 +341,27 @@ async def test_verify_totp_login_rejects_wrong_code_and_increments_counter(
 
 
 @pytest.mark.asyncio
+async def test_verify_totp_login_wrong_code_survives_register_failure_outage(
+    auth_service, mock_db
+):
+    user, _secret = _user_with_totp()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    token = _mfa_token(user)
+    context = MagicMock()
+
+    with patch(
+        "grpc_services.auth.register_totp_failure", side_effect=Exception("down")
+    ):
+        response = await auth_service.VerifyTotpLogin(
+            auth_pb2.VerifyTotpLoginRequest(mfa_token=token, code="000000"),
+            context,
+        )
+
+    assert response.access_token == ""
+    context.set_code.assert_called_once_with(grpc.StatusCode.UNAUTHENTICATED)
+
+
+@pytest.mark.asyncio
 async def test_verify_totp_login_locked_after_five_failures(auth_service, mock_db):
     user, secret = _user_with_totp()
     token = _mfa_token(user)

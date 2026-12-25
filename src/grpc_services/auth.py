@@ -1202,6 +1202,82 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
         return auth_pb2.ConfirmTotpEnrollmentResponse(success=True)
 
+    def _disable_totp_db_sync(
+        self,
+        user_id: str,
+        password: str,
+        code: str,
+        current_session_id: str | None = None,
+        workspace_id: str | None = None,
+    ) -> AuthErrorCode:
+        with self.session_factory() as db:
+            user = db.query(User).filter(User.id == user_id).first()
+            if not user:
+                return AuthErrorCode.USER_NOT_FOUND
+            if user.totp_secret_encrypted is None:
+                return AuthErrorCode.INVALID_INPUT
+            if not verify_password(password, user.password_hash):
+                return AuthErrorCode.INVALID_CREDENTIALS
+            if not verify_and_consume_totp_code(user, code):
+                return AuthErrorCode.INVALID_TOKEN
+
+            try:
+                user.totp_secret_encrypted = None
+                user.totp_enabled_at = None
+                user.totp_last_used_step = None
+                self._revoke_sessions_sync(
+                    db, user_id, current_session_id, "totp_disabled"
+                )
+                db.add(
+                    AuditLog(
+                        user_id=uuid.UUID(user_id),
+                        workspace_id=uuid.UUID(workspace_id) if workspace_id else None,
+                        action="totp.disabled",
+                        target_type="user",
+                        target_id=user_id,
+                    )
+                )
+                db.commit()
+                return AuthErrorCode.SUCCESS
+            except Exception:
+                db.rollback()
+                return AuthErrorCode.DB_ERROR
+
+    @with_identity(verified_only=True)
+    async def DisableTotp(
+        self, request: auth_pb2.DisableTotpRequest, context, identity
+    ) -> auth_pb2.DisableTotpResponse:
+        user_id = identity["user_id"]
+        code = await asyncio.to_thread(
+            self._disable_totp_db_sync,
+            user_id,
+            request.password,
+            request.code,
+            identity.get("session_id"),
+            identity.get("workspace_id"),
+        )
+        if code == AuthErrorCode.USER_NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("User not found")
+            return auth_pb2.DisableTotpResponse(success=False)
+        elif code == AuthErrorCode.INVALID_INPUT:
+            context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+            context.set_details("TOTP is not enabled")
+            return auth_pb2.DisableTotpResponse(success=False)
+        elif code == AuthErrorCode.INVALID_CREDENTIALS:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Invalid password")
+            return auth_pb2.DisableTotpResponse(success=False)
+        elif code == AuthErrorCode.INVALID_TOKEN:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("Invalid TOTP code")
+            return auth_pb2.DisableTotpResponse(success=False)
+        elif code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            return auth_pb2.DisableTotpResponse(success=False)
+
+        return auth_pb2.DisableTotpResponse(success=True)
+
     # ------------------------------------------------------------------
     # Session management
     # ------------------------------------------------------------------

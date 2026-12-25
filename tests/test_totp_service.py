@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import grpc
@@ -180,3 +181,80 @@ async def test_confirm_totp_enrollment_revokes_other_sessions_not_current(
     assert other.revoke_reason == "totp_enabled"
     assert current.revoked_at is None
     mock_db.commit.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# DisableTotp
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_disable_totp_requires_both_correct(auth_service, mock_db):
+    user = _user()
+    secret = pyotp.random_base32()
+    user.totp_secret_encrypted = encrypt_secret(secret)
+    user.totp_enabled_at = datetime.now(timezone.utc)
+    code = pyotp.TOTP(secret).now()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    mock_db.query.return_value.filter.return_value.all.return_value = []
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id:
+        mock_get_id.return_value = _identity(user)
+        response = await auth_service.DisableTotp(
+            auth_pb2.DisableTotpRequest(password="pw", code=code), MagicMock()
+        )
+
+    assert response.success is True
+    assert user.totp_secret_encrypted is None
+    assert user.totp_enabled_at is None
+    assert user.totp_last_used_step is None
+    mock_db.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_disable_totp_rejects_wrong_password_even_with_right_code(
+    auth_service, mock_db
+):
+    user = _user()
+    secret = pyotp.random_base32()
+    user.totp_secret_encrypted = encrypt_secret(secret)
+    user.totp_enabled_at = datetime.now(timezone.utc)
+    code = pyotp.TOTP(secret).now()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+
+    context = MagicMock()
+    with patch("grpc_services.utils.get_identity") as mock_get_id:
+        mock_get_id.return_value = _identity(user)
+        response = await auth_service.DisableTotp(
+            auth_pb2.DisableTotpRequest(password="wrong-pw", code=code), context
+        )
+
+    assert response.success is False
+    context.set_code.assert_called_once_with(grpc.StatusCode.UNAUTHENTICATED)
+    assert user.totp_enabled_at is not None
+    assert user.totp_secret_encrypted is not None
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_disable_totp_rejects_wrong_code_even_with_right_password(
+    auth_service, mock_db
+):
+    user = _user()
+    secret = pyotp.random_base32()
+    user.totp_secret_encrypted = encrypt_secret(secret)
+    user.totp_enabled_at = datetime.now(timezone.utc)
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+
+    context = MagicMock()
+    with patch("grpc_services.utils.get_identity") as mock_get_id:
+        mock_get_id.return_value = _identity(user)
+        response = await auth_service.DisableTotp(
+            auth_pb2.DisableTotpRequest(password="pw", code="000000"), context
+        )
+
+    assert response.success is False
+    context.set_code.assert_called_once_with(grpc.StatusCode.INVALID_ARGUMENT)
+    assert user.totp_enabled_at is not None
+    assert user.totp_secret_encrypted is not None
+    mock_db.commit.assert_not_called()

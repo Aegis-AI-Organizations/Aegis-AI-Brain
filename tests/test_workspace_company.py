@@ -710,3 +710,90 @@ async def test_accept_by_token_after_accept_by_id_is_idempotent(workspace_db):
         ),
     )
     context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)
+
+
+async def _as_owner(owner_id, workspace_id, fn):
+    token = verified_identity.set(
+        {"user_id": owner_id, "workspace_id": workspace_id, "role": "owner"}
+    )
+    try:
+        return await fn()
+    finally:
+        verified_identity.reset(token)
+
+
+def _add_member(workspace_db, guest_id, workspace_id):
+    with workspace_db() as db:
+        db.add(
+            WorkspaceMembership(
+                user_id=uuid.UUID(guest_id),
+                workspace_id=uuid.UUID(workspace_id),
+                role=UserRole.viewer,
+            )
+        )
+        db.commit()
+
+
+@pytest.mark.asyncio
+async def test_role_change_notifies_member(workspace_db):
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    _add_member(workspace_db, guest_id, workspace_id)
+    service = _service(workspace_db)
+
+    def update(role):
+        return lambda: service.UpdateWorkspaceMember(
+            company_pb2.UpdateWorkspaceMemberRequest(user_id=guest_id, role=role),
+            MagicMock(),
+        )
+
+    await _as_owner(owner_id, workspace_id, update("operateur"))
+    # Same role again: no extra notification.
+    await _as_owner(owner_id, workspace_id, update("operateur"))
+    with workspace_db() as db:
+        row = db.scalars(select(Notification)).one()
+        assert str(row.user_id) == guest_id
+        assert row.type == "role_changed"
+        assert row.payload == {"workspace_name": "Team", "role": "operateur"}
+
+
+@pytest.mark.asyncio
+async def test_removal_notifies_member_and_hides_workspace_rows(workspace_db):
+    from grpc_services.notifications import _visible
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    _add_member(workspace_db, guest_id, workspace_id)
+    service = _service(workspace_db)
+    with workspace_db() as db:
+        db.add(
+            Notification(
+                user_id=uuid.UUID(guest_id),
+                workspace_id=uuid.UUID(workspace_id),
+                type="scan_completed",
+                payload={},
+            )
+        )
+        db.commit()
+    removed = await _as_owner(
+        owner_id,
+        workspace_id,
+        lambda: service.RemoveWorkspaceMember(
+            company_pb2.RemoveWorkspaceMemberRequest(user_id=guest_id), MagicMock()
+        ),
+    )
+    assert removed.success
+    with workspace_db() as db:
+        row = db.scalars(
+            select(Notification).where(Notification.type == "removed_from_workspace")
+        ).one()
+        assert str(row.user_id) == guest_id
+        assert str(row.workspace_id) == workspace_id
+        assert row.payload == {"workspace_name": "Team"}
+        visible = db.scalars(
+            select(Notification).where(
+                _visible(uuid.UUID(guest_id), uuid.UUID(workspace_id))
+            )
+        ).all()
+        assert [n.type for n in visible] == ["removed_from_workspace"]

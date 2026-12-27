@@ -528,7 +528,16 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                     return None, grpc.StatusCode.NOT_FOUND
                 if target_id == company.owner_id:
                     return None, grpc.StatusCode.FAILED_PRECONDITION
-                member.role = UserRole(request.role)
+                new_role = UserRole(request.role)
+                if member.role != new_role:
+                    member.role = new_role
+                    notify_users(
+                        db,
+                        [target_id],
+                        "role_changed",
+                        {"workspace_name": company.name, "role": request.role},
+                        company.id,
+                    )
                 result = self._workspace_member(member)
                 db.commit()
                 return result, None
@@ -570,6 +579,13 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 user = db.get(User, target_id)
                 if user.workspace_id == company.id:
                     user.workspace_id = None
+                notify_users(
+                    db,
+                    [target_id],
+                    "removed_from_workspace",
+                    {"workspace_name": company.name},
+                    company.id,
+                )
                 db.commit()
                 return None
 

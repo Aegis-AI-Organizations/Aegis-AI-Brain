@@ -216,13 +216,14 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
         )
         assert accepted.workspace.id == workspace_id
         context = MagicMock()
-        await service.AcceptWorkspaceInvitation(
+        again = await service.AcceptWorkspaceInvitation(
             company_pb2.AcceptWorkspaceInvitationRequest(
                 invitation_token=invited.invitation_token
             ),
             context,
         )
-        context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)
+        assert again.workspace.id == workspace_id  # same final state
+        context.set_code.assert_not_called()
     finally:
         verified_identity.reset(guest_identity)
     with workspace_db() as db:
@@ -649,3 +650,63 @@ async def test_decline_notifies_owner_and_allows_reinvite(workspace_db):
     assert again.invitation_token
     with workspace_db() as db:
         assert len(db.scalars(select(WorkspaceInvitation)).all()) == 2
+
+
+@pytest.mark.asyncio
+async def test_accept_by_token_after_accept_by_id_is_idempotent(workspace_db):
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    invited = await _invite(service, owner_id, workspace_id, "guest@example.com")
+    with workspace_db() as db:
+        invitation_id = str(db.scalars(select(WorkspaceInvitation)).one().id)
+    await _as(
+        guest_id,
+        lambda: service.AcceptWorkspaceInvitationById(
+            company_pb2.AcceptWorkspaceInvitationByIdRequest(
+                invitation_id=invitation_id
+            ),
+            MagicMock(),
+        ),
+    )
+    context = MagicMock()
+    via_link = await _as(
+        guest_id,
+        lambda: service.AcceptWorkspaceInvitation(
+            company_pb2.AcceptWorkspaceInvitationRequest(
+                invitation_token=invited.invitation_token
+            ),
+            context,
+        ),
+    )
+    assert via_link.workspace.id == workspace_id
+    context.set_code.assert_not_called()
+    with workspace_db() as db:
+        assert len(db.scalars(select(WorkspaceMembership)).all()) == 2
+        assert (
+            len(
+                db.scalars(
+                    select(Notification).where(
+                        Notification.type == "invitation_accepted"
+                    )
+                ).all()
+            )
+            == 1
+        )
+        # Consumed but the caller is no longer a member: still rejected.
+        db.delete(
+            db.get(WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(workspace_id)))
+        )
+        db.commit()
+    context = MagicMock()
+    await _as(
+        guest_id,
+        lambda: service.AcceptWorkspaceInvitation(
+            company_pb2.AcceptWorkspaceInvitationRequest(
+                invitation_token=invited.invitation_token
+            ),
+            context,
+        ),
+    )
+    context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)

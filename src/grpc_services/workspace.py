@@ -353,22 +353,13 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 if not invitation:
                     return None, grpc.StatusCode.INVALID_ARGUMENT
                 user = db.get(User, uuid.UUID(identity["user_id"]))
-                company = db.get(Workspace, invitation.workspace_id)
-                db.refresh(invitation)
-                if (
-                    invitation.consumed_at
-                    or invitation.declined_at
-                    or invitation_state(invitation) == "expired"
-                    or company.visibility != "shared"
-                ):
-                    return None, grpc.StatusCode.INVALID_ARGUMENT
                 if (
                     not user
                     or not user.is_active
                     or user.email.lower() != invitation.email
                 ):
                     return None, grpc.StatusCode.PERMISSION_DENIED
-                return self._accept(db, invitation, user, identity)
+                return self._accept(db, invitation, user, identity, idempotent=True)
 
         summary, error = await asyncio.to_thread(accept)
         if error:
@@ -454,6 +445,10 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 )
                 if error:
                     return error
+                db.query(WorkspaceInvitation).filter(
+                    WorkspaceInvitation.id == invitation.id
+                ).with_for_update().first()
+                db.refresh(invitation)
                 state = invitation_state(invitation)
                 if state == "accepted":
                     return grpc.StatusCode.FAILED_PRECONDITION

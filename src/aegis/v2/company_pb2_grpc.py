@@ -40,6 +40,21 @@ class WorkspaceServiceStub(object):
                 request_serializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
                 _registered_method=True)
+        self.GetWorkspaceInvitation = channel.unary_unary(
+                '/aegis.v2.WorkspaceService/GetWorkspaceInvitation',
+                request_serializer=aegis_dot_v2_dot_company__pb2.GetWorkspaceInvitationRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.GetWorkspaceInvitationResponse.FromString,
+                _registered_method=True)
+        self.AcceptWorkspaceInvitationById = channel.unary_unary(
+                '/aegis.v2.WorkspaceService/AcceptWorkspaceInvitationById',
+                request_serializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationByIdRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
+                _registered_method=True)
+        self.DeclineWorkspaceInvitation = channel.unary_unary(
+                '/aegis.v2.WorkspaceService/DeclineWorkspaceInvitation',
+                request_serializer=aegis_dot_v2_dot_company__pb2.DeclineWorkspaceInvitationRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_company__pb2.DeclineWorkspaceInvitationResponse.FromString,
+                _registered_method=True)
         self.ListWorkspaceMembers = channel.unary_unary(
                 '/aegis.v2.WorkspaceService/ListWorkspaceMembers',
                 request_serializer=aegis_dot_v2_dot_company__pb2.ListWorkspaceMembersRequest.SerializeToString,
@@ -126,6 +141,24 @@ class WorkspaceServiceServicer(object):
     def AcceptWorkspaceInvitation(self, request, context):
         """INVALID_ARGUMENT: expired token; PERMISSION_DENIED: wrong email.
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetWorkspaceInvitation(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def AcceptWorkspaceInvitationById(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeclineWorkspaceInvitation(self, request, context):
+        """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
@@ -224,6 +257,21 @@ def add_WorkspaceServiceServicer_to_server(servicer, server):
                     servicer.AcceptWorkspaceInvitation,
                     request_deserializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.FromString,
                     response_serializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.SerializeToString,
+            ),
+            'GetWorkspaceInvitation': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetWorkspaceInvitation,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.GetWorkspaceInvitationRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.GetWorkspaceInvitationResponse.SerializeToString,
+            ),
+            'AcceptWorkspaceInvitationById': grpc.unary_unary_rpc_method_handler(
+                    servicer.AcceptWorkspaceInvitationById,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationByIdRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.SerializeToString,
+            ),
+            'DeclineWorkspaceInvitation': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeclineWorkspaceInvitation,
+                    request_deserializer=aegis_dot_v2_dot_company__pb2.DeclineWorkspaceInvitationRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_company__pb2.DeclineWorkspaceInvitationResponse.SerializeToString,
             ),
             'ListWorkspaceMembers': grpc.unary_unary_rpc_method_handler(
                     servicer.ListWorkspaceMembers,
@@ -412,6 +460,87 @@ class WorkspaceService(object):
             '/aegis.v2.WorkspaceService/AcceptWorkspaceInvitation',
             aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationRequest.SerializeToString,
             aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetWorkspaceInvitation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.WorkspaceService/GetWorkspaceInvitation',
+            aegis_dot_v2_dot_company__pb2.GetWorkspaceInvitationRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.GetWorkspaceInvitationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def AcceptWorkspaceInvitationById(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.WorkspaceService/AcceptWorkspaceInvitationById',
+            aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationByIdRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.AcceptWorkspaceInvitationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeclineWorkspaceInvitation(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.WorkspaceService/DeclineWorkspaceInvitation',
+            aegis_dot_v2_dot_company__pb2.DeclineWorkspaceInvitationRequest.SerializeToString,
+            aegis_dot_v2_dot_company__pb2.DeclineWorkspaceInvitationResponse.FromString,
             options,
             channel_credentials,
             insecure,

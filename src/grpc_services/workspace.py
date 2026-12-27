@@ -20,6 +20,7 @@ from utils.auth_utils import hash_password
 from utils.email_utils import (
     send_onboarding_invitation_email,
     send_user_invitation_email,
+    send_workspace_invitation_email,
 )
 from services.email_service import EmailService, create_email_service
 from utils.token_utils import (
@@ -29,9 +30,14 @@ from utils.token_utils import (
     hash_token,
 )
 from models.audit_log import AuditLog
+from services.notifications import (
+    invitation_received_payload,
+    invitation_state,
+    notify_users,
+)
+from grpc_services.utils import to_pb_timestamp
 import uuid
 import json
-from html import escape
 from urllib.parse import urlencode
 from config.config import FRONTEND_BASE_URL
 
@@ -233,45 +239,100 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                     or str(company.owner_id) != identity["user_id"]
                     or not db.get(WorkspaceMembership, (company.owner_id, company.id))
                 ):
-                    return None, None, grpc.StatusCode.PERMISSION_DENIED
+                    return None, None, None, grpc.StatusCode.PERMISSION_DENIED
                 if company.visibility != "shared":
-                    return None, None, grpc.StatusCode.FAILED_PRECONDITION
+                    return None, None, None, grpc.StatusCode.FAILED_PRECONDITION
                 user = db.query(User).filter(User.email == email).first()
                 if user and db.get(WorkspaceMembership, (user.id, company.id)):
-                    return None, None, grpc.StatusCode.ALREADY_EXISTS
+                    return None, None, None, grpc.StatusCode.ALREADY_EXISTS
                 token = generate_opaque_token("aegis_ws_")
-                db.add(
-                    WorkspaceInvitation(
-                        workspace_id=company.id,
-                        email=email,
-                        role=UserRole(request.role),
-                        token_hash=hash_token(token),
-                        expires_at=datetime.now(timezone.utc)
-                        + timedelta(hours=ONBOARDING_INVITATION_TTL_HOURS),
-                        invited_by=uuid.UUID(identity["user_id"]),
-                    )
+                inviter = db.get(User, uuid.UUID(identity["user_id"]))
+                invitation = WorkspaceInvitation(
+                    workspace_id=company.id,
+                    email=email,
+                    role=UserRole(request.role),
+                    token_hash=hash_token(token),
+                    expires_at=datetime.now(timezone.utc)
+                    + timedelta(hours=ONBOARDING_INVITATION_TTL_HOURS),
+                    invited_by=uuid.UUID(identity["user_id"]),
                 )
+                db.add(invitation)
+                db.flush()
+                if user:
+                    notify_users(
+                        db,
+                        [user.id],
+                        "invitation_received",
+                        invitation_received_payload(
+                            invitation, company.name, inviter.email
+                        ),
+                        company.id,
+                    )
                 db.commit()
-                return token, company.name, None
+                return token, company.name, inviter.email, None
 
-        token, company_name, error = await asyncio.to_thread(invite)
+        token, company_name, inviter_email, error = await asyncio.to_thread(invite)
         if error:
             context.set_code(error)
             return company_pb2.InviteWorkspaceMemberResponse()
         url = f"{FRONTEND_BASE_URL.rstrip('/')}/workspace-invitation?{urlencode({'token': token})}"
         try:
             await asyncio.to_thread(
-                self.email_service.send_email,
-                email,
-                f"Invitation à {company_name}",
-                f'<p>Rejoignez {escape(company_name)} : <a href="{escape(url, quote=True)}">Accepter l’invitation</a></p>',
-                f"Rejoignez {company_name} : {url}",
+                send_workspace_invitation_email,
+                to=email,
+                workspace_name=company_name,
+                inviter_email=inviter_email,
+                url=url,
+                email_service=self.email_service,
             )
         except Exception:
             logger.exception("Failed to send workspace invitation")
             context.set_code(grpc.StatusCode.INTERNAL)
             return company_pb2.InviteWorkspaceMemberResponse()
         return company_pb2.InviteWorkspaceMemberResponse(invitation_token=token)
+
+    def _accept(self, db, invitation, user, identity, *, idempotent=False):
+        """Shared accept rules; returns (summary, error). The caller checked the email."""
+        company = (
+            db.query(Workspace)
+            .filter(Workspace.id == invitation.workspace_id)
+            .with_for_update()
+            .first()
+        )
+        db.refresh(invitation)
+        existing = db.get(WorkspaceMembership, (user.id, company.id))
+        if idempotent and invitation.consumed_at and existing:
+            existing.workspace = company
+            return self._workspace_summary(existing, identity.get("workspace_id")), None
+        if (
+            invitation.consumed_at
+            or invitation.declined_at
+            or invitation_state(invitation) == "expired"
+            or company.visibility != "shared"
+        ):
+            return None, grpc.StatusCode.INVALID_ARGUMENT
+        if existing:
+            return None, grpc.StatusCode.ALREADY_EXISTS
+        membership = WorkspaceMembership(
+            user_id=user.id, workspace_id=company.id, role=invitation.role
+        )
+        membership.workspace = company
+        db.add(membership)
+        invitation.consumed_at = datetime.now(timezone.utc)
+        notify_users(
+            db,
+            [invitation.invited_by],
+            "invitation_accepted",
+            {
+                "invitation_id": str(invitation.id),
+                "workspace_name": company.name,
+                "member_email": user.email,
+            },
+            company.id,
+        )
+        summary = self._workspace_summary(membership, identity.get("workspace_id"))
+        db.commit()
+        return summary, None
 
     @with_identity(verified_only=True)
     async def AcceptWorkspaceInvitation(self, request, context, identity):
@@ -291,48 +352,133 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 )
                 if not invitation:
                     return None, grpc.StatusCode.INVALID_ARGUMENT
-                company = (
-                    db.query(Workspace)
-                    .filter(Workspace.id == invitation.workspace_id)
-                    .with_for_update()
-                    .first()
-                )
+                user = db.get(User, uuid.UUID(identity["user_id"]))
+                company = db.get(Workspace, invitation.workspace_id)
                 db.refresh(invitation)
-                expiry = invitation.expires_at
-                if expiry.tzinfo is None:
-                    expiry = expiry.replace(tzinfo=timezone.utc)
                 if (
                     invitation.consumed_at
-                    or expiry <= datetime.now(timezone.utc)
+                    or invitation.declined_at
+                    or invitation_state(invitation) == "expired"
                     or company.visibility != "shared"
                 ):
                     return None, grpc.StatusCode.INVALID_ARGUMENT
-                user = db.get(User, uuid.UUID(identity["user_id"]))
                 if (
                     not user
                     or not user.is_active
                     or user.email.lower() != invitation.email
                 ):
                     return None, grpc.StatusCode.PERMISSION_DENIED
-                if db.get(WorkspaceMembership, (user.id, company.id)):
-                    return None, grpc.StatusCode.ALREADY_EXISTS
-                membership = WorkspaceMembership(
-                    user_id=user.id, workspace_id=company.id, role=invitation.role
-                )
-                membership.workspace = company
-                db.add(membership)
-                invitation.consumed_at = datetime.now(timezone.utc)
-                summary = self._workspace_summary(
-                    membership, identity.get("workspace_id")
-                )
-                db.commit()
-                return summary, None
+                return self._accept(db, invitation, user, identity)
 
         summary, error = await asyncio.to_thread(accept)
         if error:
             context.set_code(error)
             return company_pb2.AcceptWorkspaceInvitationResponse()
         return company_pb2.AcceptWorkspaceInvitationResponse(workspace=summary)
+
+    @staticmethod
+    def _invitee_invitation(db, invitation_id, identity):
+        """Load an invitation addressed to the caller: (invitation, user, error)."""
+        try:
+            inv_id = uuid.UUID(invitation_id)
+        except (ValueError, AttributeError, TypeError):
+            return None, None, grpc.StatusCode.NOT_FOUND
+        invitation = db.get(WorkspaceInvitation, inv_id)
+        if not invitation:
+            return None, None, grpc.StatusCode.NOT_FOUND
+        user = db.get(User, uuid.UUID(identity["user_id"]))
+        if (
+            not user
+            or not user.is_active
+            or user.email.lower() != invitation.email.lower()
+        ):
+            return None, None, grpc.StatusCode.PERMISSION_DENIED
+        return invitation, user, None
+
+    @with_identity(verified_only=True)
+    async def GetWorkspaceInvitation(self, request, context, identity):
+        def load():
+            with self.session_factory() as db:
+                invitation, _, error = self._invitee_invitation(
+                    db, request.invitation_id, identity
+                )
+                if error:
+                    return None, error
+                company = db.get(Workspace, invitation.workspace_id)
+                inviter = db.get(User, invitation.invited_by)
+                expiry = invitation.expires_at
+                if expiry.tzinfo is None:
+                    expiry = expiry.replace(tzinfo=timezone.utc)
+                return (
+                    company_pb2.GetWorkspaceInvitationResponse(
+                        id=str(invitation.id),
+                        workspace_id=str(invitation.workspace_id),
+                        workspace_name=company.name if company else "",
+                        role=invitation.role.value,
+                        invited_by_email=inviter.email if inviter else "",
+                        state=invitation_state(invitation),
+                        expires_at=to_pb_timestamp(expiry),
+                    ),
+                    None,
+                )
+
+        response, error = await asyncio.to_thread(load)
+        if error:
+            context.set_code(error)
+            return company_pb2.GetWorkspaceInvitationResponse()
+        return response
+
+    @with_identity(verified_only=True)
+    async def AcceptWorkspaceInvitationById(self, request, context, identity):
+        def accept():
+            with self.session_factory() as db:
+                invitation, user, error = self._invitee_invitation(
+                    db, request.invitation_id, identity
+                )
+                if error:
+                    return None, error
+                return self._accept(db, invitation, user, identity, idempotent=True)
+
+        summary, error = await asyncio.to_thread(accept)
+        if error:
+            context.set_code(error)
+            return company_pb2.AcceptWorkspaceInvitationResponse()
+        return company_pb2.AcceptWorkspaceInvitationResponse(workspace=summary)
+
+    @with_identity(verified_only=True)
+    async def DeclineWorkspaceInvitation(self, request, context, identity):
+        def decline():
+            with self.session_factory() as db:
+                invitation, user, error = self._invitee_invitation(
+                    db, request.invitation_id, identity
+                )
+                if error:
+                    return error
+                state = invitation_state(invitation)
+                if state == "accepted":
+                    return grpc.StatusCode.FAILED_PRECONDITION
+                if state != "pending":
+                    return None  # already declined or expired: nothing to do
+                company = db.get(Workspace, invitation.workspace_id)
+                invitation.declined_at = datetime.now(timezone.utc)
+                notify_users(
+                    db,
+                    [invitation.invited_by],
+                    "invitation_declined",
+                    {
+                        "invitation_id": str(invitation.id),
+                        "workspace_name": company.name if company else "",
+                        "member_email": user.email,
+                    },
+                    invitation.workspace_id,
+                )
+                db.commit()
+                return None
+
+        error = await asyncio.to_thread(decline)
+        if error:
+            context.set_code(error)
+        return company_pb2.DeclineWorkspaceInvitationResponse()
 
     @with_identity(verified_only=True)
     async def ListWorkspaceMembers(self, request, context, identity):

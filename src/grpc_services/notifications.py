@@ -14,7 +14,11 @@ from grpc_services.utils import to_pb_timestamp, with_identity
 from models.notification import Notification
 from models.workspace_invitation import WorkspaceInvitation
 from models.workspace_membership import WorkspaceMembership
-from services.notifications import MEMBERSHIP_EXEMPT_TYPES, USER_LEVEL_TYPES
+from services.notifications import (
+    MEMBERSHIP_EXEMPT_TYPES,
+    USER_LEVEL_TYPES,
+    invitation_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,14 +100,8 @@ class NotificationService(notification_pb2_grpc.NotificationServiceServicer):
             inv = invitations.get(inv_id)
             if inv is None:
                 states[nid] = "expired"
-            elif inv.consumed_at is not None:
-                states[nid] = "accepted"
-            elif inv.declined_at is not None:
-                states[nid] = "declined"
-            elif _aware(inv.expires_at) <= now:
-                states[nid] = "expired"
             else:
-                states[nid] = "pending"
+                states[nid] = invitation_state(inv, now)
         return states
 
     def _list_sync(self, identity, request):

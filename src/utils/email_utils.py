@@ -54,8 +54,9 @@ def _build_email_parts(
     body_sentence: str,
     security_note: str,
     closing_line: str = "L'équipe Aegis AI",
+    greeting: str | None = None,
+    preheader: str | None = None,
 ) -> tuple[str, str]:
-    safe_recipient_name = escape(recipient_name)
     safe_company_name = escape(company_name)
     safe_action_url = escape(action_url, quote=True)
     safe_action_label = escape(action_label)
@@ -66,11 +67,16 @@ def _build_email_parts(
     safe_body_sentence = escape(body_sentence)
     safe_security_note = escape(security_note)
     safe_closing_line = escape(closing_line)
-    preheader = f"Un accès sécurisé Aegis AI est prêt pour {recipient_name} chez {company_name}."
+    greeting = greeting or f"Bonjour {recipient_name},"
+    safe_greeting = escape(greeting)
+    preheader = (
+        preheader
+        or f"Un accès sécurisé Aegis AI est prêt pour {recipient_name} chez {company_name}."
+    )
 
     text_body = "\n".join(
         [
-            f"Bonjour {recipient_name},",
+            greeting,
             "",
             f"{BRAND_NAME} · {eyebrow}",
             "",
@@ -169,7 +175,7 @@ def _build_email_parts(
                 </h1>
 
                 <p class="email-text-main" style="margin:24px 0 12px 0;font-size:16px;line-height:1.6;font-weight:700;color:#ffffff;">
-                  Bonjour {safe_recipient_name},
+                  {safe_greeting}
                 </p>
                 <p class="email-text-main" style="margin:0 0 12px 0;font-size:15px;line-height:1.6;color:{TEXT_MAIN};">
                   {safe_subheadline}
@@ -296,6 +302,35 @@ def render_user_invitation_email(
         security_note=security_note,
     )
     return "Activez votre acces Aegis AI", html_body, text_body
+
+
+def render_workspace_invitation_email(
+    *,
+    workspace_name: str,
+    inviter_email: str,
+    url: str,
+) -> tuple[str, str, str]:
+    text_body, html_body = _build_email_parts(
+        recipient_name="",
+        company_name=workspace_name,
+        action_url=url,
+        action_label="Accepter l'invitation",
+        eyebrow="Invitation espace de travail",
+        headline=f"Rejoignez {workspace_name} sur Aegis AI",
+        subheadline=f"{inviter_email} vous invite à rejoindre l'espace de travail {workspace_name}.",
+        intro_sentence=(
+            "Vous pourrez collaborer sur les scans, les agents et les rapports "
+            "de cet espace."
+        ),
+        body_sentence="Cliquez sur le bouton ci-dessous pour accepter l'invitation.",
+        security_note=(
+            "Cette invitation est temporaire et réservée à votre adresse e-mail. "
+            "Si vous ne la reconnaissez pas, vous pouvez ignorer ce message."
+        ),
+        greeting="Bonjour,",
+        preheader=f"{inviter_email} vous invite à rejoindre {workspace_name} sur Aegis AI.",
+    )
+    return f"Invitation à {workspace_name}", html_body, text_body
 
 
 def render_access_renewal_email(
@@ -425,6 +460,23 @@ def send_user_invitation_email(
         return False
 
     logger.info("User invitation email sent to %s", user_email)
+    return True
+
+
+def send_workspace_invitation_email(
+    *,
+    to: str,
+    workspace_name: str,
+    inviter_email: str,
+    url: str,
+    email_service: EmailService | None = None,
+) -> bool:
+    """Send the workspace invitation mail. Delivery errors propagate to the caller."""
+    subject, html_body, text_body = render_workspace_invitation_email(
+        workspace_name=workspace_name, inviter_email=inviter_email, url=url
+    )
+    service = email_service or create_email_service()
+    service.send_email(to, subject, html_body, text_body)
     return True
 
 

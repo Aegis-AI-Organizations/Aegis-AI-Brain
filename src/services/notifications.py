@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from typing import Iterable
 from uuid import UUID
 
@@ -86,3 +87,25 @@ def notify_workspace_members(
         ),
     )
     return cur.rowcount
+
+
+def invitation_state(invitation, now: datetime | None = None) -> str:
+    """pending | accepted | declined | expired for a workspace invitation row."""
+    now = now or datetime.now(timezone.utc)
+    if invitation.consumed_at is not None:
+        return "accepted"
+    if invitation.declined_at is not None:
+        return "declined"
+    expiry = invitation.expires_at
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+    return "expired" if expiry <= now else "pending"
+
+
+def invitation_received_payload(invitation, workspace_name: str, inviter_email: str):
+    return {
+        "invitation_id": str(invitation.id),
+        "workspace_name": workspace_name,
+        "role": invitation.role.value,
+        "invited_by_email": inviter_email,
+    }

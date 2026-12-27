@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import MagicMock, patch, AsyncMock
 import uuid
+from types import SimpleNamespace
 import grpc
 from datetime import datetime, timedelta, timezone
 from grpc_services.agent import AgentService
@@ -12,8 +13,9 @@ VALID_AGENT_TOKEN = "ag_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg"
 
 @pytest.fixture
 def agent_service():
-    with patch("grpc_services.agent.get_session_factory"), patch(
-        "grpc_services.agent.Minio"
+    with (
+        patch("grpc_services.agent.get_session_factory"),
+        patch("grpc_services.agent.Minio"),
     ):
         service = AgentService()
         return service
@@ -27,10 +29,13 @@ async def test_register_agent_success(agent_service):
     context = AsyncMock(spec=grpc.aio.ServicerContext)
 
     # Mock the internal auth verification
-    with patch(
-        "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
-        return_value=workspace_id,
-    ), patch("asyncio.to_thread", side_effect=[workspace_id, None]):
+    with (
+        patch(
+            "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
+            return_value=workspace_id,
+        ),
+        patch("asyncio.to_thread", side_effect=[workspace_id, None]),
+    ):
         response = await agent_service.RegisterAgent(request, context)
         assert response.agent_id is not None
 
@@ -63,10 +68,13 @@ async def test_register_agent_reuses_existing_agent(agent_service):
     async def passthrough_to_thread(func, *args, **kwargs):
         return func(*args, **kwargs)
 
-    with patch(
-        "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
-        return_value=workspace_id,
-    ), patch("asyncio.to_thread", new=passthrough_to_thread):
+    with (
+        patch(
+            "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
+            return_value=workspace_id,
+        ),
+        patch("asyncio.to_thread", new=passthrough_to_thread),
+    ):
         response = await agent_service.RegisterAgent(request, context)
 
     assert response.agent_id == str(existing_agent.id)
@@ -84,10 +92,13 @@ async def test_register_agent_invalid_token(agent_service):
         grpc.StatusCode.UNAUTHENTICATED, "Invalid token"
     )
 
-    with patch(
-        "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
-        return_value=None,
-    ), patch("asyncio.to_thread", return_value=None):
+    with (
+        patch(
+            "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
+            return_value=None,
+        ),
+        patch("asyncio.to_thread", return_value=None),
+    ):
         with pytest.raises(grpc.aio.AbortError):
             await agent_service.RegisterAgent(request, context)
 
@@ -138,10 +149,13 @@ async def test_register_agent_db_error(agent_service):
         grpc.StatusCode.INTERNAL, "DB error"
     )
 
-    with patch(
-        "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
-        return_value="comp_1",
-    ), patch("asyncio.to_thread", side_effect=["comp_1", Exception("db error")]):
+    with (
+        patch(
+            "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
+            return_value="comp_1",
+        ),
+        patch("asyncio.to_thread", side_effect=["comp_1", Exception("db error")]),
+    ):
         with pytest.raises(grpc.aio.AbortError):
             await agent_service.RegisterAgent(request, context)
 
@@ -290,3 +304,140 @@ async def test_agent_status_summary_counts_active_and_inactive(agent_service):
     assert response.active_agents == 1
     assert response.inactive_agents == 2
     assert response.HasField("last_seen")
+
+
+# --- agent connected / disconnected notifications ---------------------------
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from models import (
+    Agent,
+    Base,
+    Notification,
+    User,
+    UserRole,
+    Workspace,
+    WorkspaceMembership,
+)
+from services.agent_watcher import AgentWatcher
+
+
+@pytest.fixture
+def notif_factory():
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    yield sessionmaker(engine, expire_on_commit=False)
+    engine.dispose()
+
+
+def _seed_agent_ws(factory, status="IDLE", with_agent=True):
+    with factory() as db:
+        owner = User(name="O", email="o@x.io", password_hash="h", role=UserRole.owner)
+        viewer = User(name="V", email="v@x.io", password_hash="h", role=UserRole.viewer)
+        db.add_all([owner, viewer])
+        db.flush()
+        ws = Workspace(
+            name="w", owner_id=owner.id, visibility="shared", token_balance=0
+        )
+        db.add(ws)
+        db.flush()
+        db.add_all(
+            [
+                WorkspaceMembership(
+                    user_id=owner.id, workspace_id=ws.id, role=UserRole.owner
+                ),
+                WorkspaceMembership(
+                    user_id=viewer.id, workspace_id=ws.id, role=UserRole.viewer
+                ),
+            ]
+        )
+        agent = None
+        if with_agent:
+            agent = Agent(workspace_id=ws.id, name="srv-1", status=status)
+            db.add(agent)
+        db.commit()
+        return owner.id, viewer.id, ws.id, (agent.id if agent else None)
+
+
+def _watcher(factory):
+    with patch("services.agent_watcher.get_engine"):
+        w = AgentWatcher()
+    w.engine = factory.kw["bind"]
+    return w
+
+
+def _notifs(factory, type_=None):
+    with factory() as db:
+        q = select(Notification)
+        if type_:
+            q = q.where(Notification.type == type_)
+        return list(db.scalars(q))
+
+
+@pytest.mark.asyncio
+async def test_agent_offline_notifies_owner(notif_factory):
+    owner_id, _, ws_id, agent_id = _seed_agent_ws(notif_factory)
+    await _watcher(notif_factory)._handle_agent_offline(agent_id)
+    rows = _notifs(notif_factory, "agent_disconnected")
+    assert [r.user_id for r in rows] == [owner_id]
+    assert rows[0].workspace_id == ws_id
+    assert rows[0].payload == {"agent_id": str(agent_id), "agent_name": "srv-1"}
+
+
+@pytest.mark.asyncio
+async def test_agent_flapping_is_debounced(notif_factory):
+    _, _, _, agent_id = _seed_agent_ws(notif_factory)
+    w = _watcher(notif_factory)
+    await w._handle_agent_offline(agent_id)
+    await w._handle_agent_offline(agent_id)
+    assert len(_notifs(notif_factory, "agent_disconnected")) == 1
+
+
+@pytest.mark.asyncio
+async def test_viewer_not_notified(notif_factory):
+    _, viewer_id, _, agent_id = _seed_agent_ws(notif_factory)
+    await _watcher(notif_factory)._handle_agent_offline(agent_id)
+    assert viewer_id not in [r.user_id for r in _notifs(notif_factory)]
+
+
+@pytest.mark.asyncio
+async def test_agent_status_offline_to_idle_notifies_connected(
+    agent_service, notif_factory
+):
+    owner_id, _, _, agent_id = _seed_agent_ws(notif_factory, status="OFFLINE")
+    agent_service.session_factory = notif_factory
+    context = AsyncMock(spec=grpc.aio.ServicerContext)
+    req = SimpleNamespace(agent_id=agent_id, status="IDLE")
+    await agent_service.UpdateAgentStatus(req, context)
+    rows = _notifs(notif_factory, "agent_connected")
+    assert [r.user_id for r in rows] == [owner_id]
+    # heartbeat from an already-online agent does not notify again
+    await agent_service.UpdateAgentStatus(req, context)
+    assert len(_notifs(notif_factory, "agent_connected")) == 1
+
+
+@pytest.mark.asyncio
+async def test_online_agent_heartbeat_does_not_notify(agent_service, notif_factory):
+    _, _, _, agent_id = _seed_agent_ws(notif_factory, status="IDLE")
+    agent_service.session_factory = notif_factory
+    req = SimpleNamespace(agent_id=agent_id, status="IDLE")
+    await agent_service.UpdateAgentStatus(req, AsyncMock(spec=grpc.aio.ServicerContext))
+    assert _notifs(notif_factory) == []
+
+
+@pytest.mark.asyncio
+async def test_register_new_agent_notifies_connected(agent_service, notif_factory):
+    owner_id, _, ws_id, _ = _seed_agent_ws(notif_factory, with_agent=False)
+    agent_service.session_factory = notif_factory
+    req = agent_pb2.RegisterAgentRequest(token=VALID_AGENT_TOKEN, name="new-agent")
+    with patch(
+        "grpc_services.internal_auth.InternalAuthService._verify_token_db_sync",
+        return_value=ws_id,
+    ):
+        await agent_service.RegisterAgent(req, AsyncMock(spec=grpc.aio.ServicerContext))
+    rows = _notifs(notif_factory, "agent_connected")
+    assert [r.user_id for r in rows] == [owner_id]
+    assert rows[0].payload["agent_name"] == "new-agent"

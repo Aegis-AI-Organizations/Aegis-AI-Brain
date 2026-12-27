@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+import logging
+from datetime import datetime, timedelta, timezone
 from typing import Iterable
 from uuid import UUID
 
+from sqlalchemy import select
+
 from models.notification import Notification
+from models.user import UserRole
+from models.workspace_membership import WorkspaceMembership
+
+logger = logging.getLogger(__name__)
 
 NOTIFICATION_TYPES = frozenset(
     {
@@ -51,6 +58,58 @@ def notify_users(
                 payload=payload,
             )
         )
+
+
+AGENT_EVENT_DEBOUNCE = timedelta(minutes=10)
+
+
+def notify_agent_event(db, agent, type: str) -> None:
+    """Notify workspace owners that an agent connected/disconnected.
+
+    Debounced per recipient and agent over 10 minutes. Never raises: runs in a
+    savepoint so a failure cannot poison the caller's session. Caller commits.
+    """
+    try:
+        if getattr(agent, "workspace_id", None) is None:
+            return
+        agent_id = str(agent.id)
+        payload = {"agent_id": agent_id, "agent_name": agent.name or ""}
+        with db.begin_nested():
+            owner_ids = (
+                db.execute(
+                    select(WorkspaceMembership.user_id).where(
+                        WorkspaceMembership.workspace_id == agent.workspace_id,
+                        WorkspaceMembership.role == UserRole.owner,
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not owner_ids:
+                return
+            cutoff = datetime.now(timezone.utc) - AGENT_EVENT_DEBOUNCE
+            recent = db.execute(
+                select(Notification.user_id, Notification.payload).where(
+                    Notification.type == type,
+                    Notification.workspace_id == agent.workspace_id,
+                    Notification.user_id.in_(owner_ids),
+                    Notification.created_at >= cutoff,
+                )
+            ).all()
+            debounced = {
+                user_id
+                for user_id, data in recent
+                if (data or {}).get("agent_id") == agent_id
+            }
+            notify_users(
+                db,
+                [u for u in owner_ids if u not in debounced],
+                type,
+                payload,
+                workspace_id=agent.workspace_id,
+            )
+    except Exception:
+        logger.exception("Failed to create %s notification", type)
 
 
 def notify_workspace_members(

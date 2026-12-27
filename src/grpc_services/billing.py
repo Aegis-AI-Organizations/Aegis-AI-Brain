@@ -10,6 +10,7 @@ from config.db import get_session_factory
 from models.workspace import Workspace
 from models.token_ledger import TokenLedger
 from grpc_services.utils import with_identity
+from services.notifications import notify_low_balance
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +128,12 @@ class BillingService(billing_pb2_grpc.BillingServiceServicer):
                     return None, "Insufficient token balance"
 
                 # ACID Transaction: Update balance and create ledger entry
+                old_balance = company.token_balance
                 company.token_balance += amount
+                if amount < 0:
+                    notify_low_balance(
+                        db, company.id, old_balance, company.token_balance
+                    )
 
                 ledger_entry = TokenLedger(
                     workspace_id=company.id,

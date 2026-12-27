@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from config.config import LOW_BALANCE_THRESHOLD
 from models.notification import Notification
 from models.user import UserRole
 from models.workspace_membership import WorkspaceMembership
@@ -38,7 +39,41 @@ USER_LEVEL_TYPES = frozenset(
 )
 # Still visible after the caller left the workspace.
 MEMBERSHIP_EXEMPT_TYPES = frozenset({"invitation_received", "removed_from_workspace"})
-LOW_BALANCE_THRESHOLD = 50
+
+
+def workspace_owner_ids(db, workspace_id: UUID) -> list[UUID]:
+    """User ids of the workspace's owners."""
+    return list(
+        db.execute(
+            select(WorkspaceMembership.user_id).where(
+                WorkspaceMembership.workspace_id == workspace_id,
+                WorkspaceMembership.role == UserRole.owner,
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def notify_low_balance(db, workspace_id: UUID, old_balance: int, new_balance: int):
+    """Notify owners when a debit moves the balance under the threshold.
+
+    Fires only on the crossing (old >= threshold > new). Never raises: runs in a
+    savepoint so a failure cannot affect the billing transaction. Caller commits.
+    """
+    if not (old_balance >= LOW_BALANCE_THRESHOLD > new_balance):
+        return
+    try:
+        with db.begin_nested():
+            notify_users(
+                db,
+                workspace_owner_ids(db, workspace_id),
+                "low_balance",
+                {"balance": new_balance},
+                workspace_id=workspace_id,
+            )
+    except Exception:
+        logger.exception("Failed to create low_balance notification")
 
 
 def notify_users(
@@ -75,16 +110,7 @@ def notify_agent_event(db, agent, type: str) -> None:
         agent_id = str(agent.id)
         payload = {"agent_id": agent_id, "agent_name": agent.name or ""}
         with db.begin_nested():
-            owner_ids = (
-                db.execute(
-                    select(WorkspaceMembership.user_id).where(
-                        WorkspaceMembership.workspace_id == agent.workspace_id,
-                        WorkspaceMembership.role == UserRole.owner,
-                    )
-                )
-                .scalars()
-                .all()
-            )
+            owner_ids = workspace_owner_ids(db, agent.workspace_id)
             if not owner_ids:
                 return
             cutoff = datetime.now(timezone.utc) - AGENT_EVENT_DEBOUNCE

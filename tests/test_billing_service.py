@@ -238,3 +238,110 @@ def test_adjust_tokens_unrelated_integrity_error_is_not_swallowed(
 
     assert balance is None
     assert error is not None
+
+
+# --- low balance notifications (real sqlite session) ---
+
+
+@pytest.fixture
+def low_balance_env():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from models import Base
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine, expire_on_commit=False)
+    service = BillingService()
+    service._session_factory = factory
+    yield service, factory
+    engine.dispose()
+
+
+def _seed_workspace(factory, balance):
+    from models import User, UserRole, Workspace, WorkspaceMembership
+
+    with factory() as db:
+        owner = User(name="O", email="o@x.io", password_hash="h", role=UserRole.owner)
+        viewer = User(name="V", email="v@x.io", password_hash="h", role=UserRole.viewer)
+        db.add_all([owner, viewer])
+        db.flush()
+        ws = Workspace(
+            name="w", owner_id=owner.id, visibility="shared", token_balance=balance
+        )
+        db.add(ws)
+        db.flush()
+        db.add(
+            WorkspaceMembership(
+                user_id=owner.id, workspace_id=ws.id, role=UserRole.owner
+            )
+        )
+        db.add(
+            WorkspaceMembership(
+                user_id=viewer.id, workspace_id=ws.id, role=UserRole.viewer
+            )
+        )
+        db.commit()
+        return ws.id, owner.id, viewer.id
+
+
+def _notifications(factory):
+    from sqlalchemy import select
+
+    from models import Notification
+
+    with factory() as db:
+        return db.execute(select(Notification)).scalars().all()
+
+
+def test_low_balance_fires_once_on_crossing(low_balance_env):
+    service, factory = low_balance_env
+    ws_id, owner_id, _ = _seed_workspace(factory, 60)
+
+    balance, error = service._adjust_tokens_db_sync(ws_id, -20, "SCAN_START")
+    assert (balance, error) == (40, None)
+    # Further debit while already below must not notify again.
+    service._adjust_tokens_db_sync(ws_id, -5, "SCAN_START")
+
+    rows = _notifications(factory)
+    assert len(rows) == 1
+    assert rows[0].type == "low_balance"
+    assert rows[0].user_id == owner_id  # viewer is not notified
+    assert rows[0].workspace_id == ws_id
+    assert rows[0].payload == {"balance": 40}
+
+
+def test_no_notification_when_already_below(low_balance_env):
+    service, factory = low_balance_env
+    ws_id, _, _ = _seed_workspace(factory, 30)
+
+    service._adjust_tokens_db_sync(ws_id, -10, "SCAN_START")
+    service._adjust_tokens_db_sync(ws_id, 100, "ADMIN_CREDIT")  # credit
+    assert _notifications(factory) == []
+
+
+def test_credit_never_notifies(low_balance_env):
+    service, factory = low_balance_env
+    ws_id, _, _ = _seed_workspace(factory, 100)
+
+    service._adjust_tokens_db_sync(ws_id, 10, "ADMIN_CREDIT")
+    assert _notifications(factory) == []
+
+
+def test_notification_failure_does_not_break_debit(low_balance_env):
+    service, factory = low_balance_env
+    ws_id, _, _ = _seed_workspace(factory, 60)
+
+    with patch("services.notifications.notify_users", side_effect=RuntimeError("x")):
+        balance, error = service._adjust_tokens_db_sync(ws_id, -20, "SCAN_START")
+
+    assert (balance, error) == (40, None)
+    assert _notifications(factory) == []
+    with factory() as db:
+        from models import Workspace
+
+        assert db.get(Workspace, ws_id).token_balance == 40

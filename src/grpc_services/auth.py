@@ -223,7 +223,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 db.flush()
                 workspace = Workspace(
                     id=uuid.uuid4(),
-                    name=f"{name}'s workspace",
+                    name=f"Espace de {name}",
                     visibility="private",
                     owner_id=user.id,
                     token_balance=100,

@@ -38,7 +38,10 @@ COL password_reset_tokens.user_id uuid null=NO def=-
 COL refresh_tokens.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
 COL refresh_tokens.expires_at timestamp with time zone null=NO def=-
 COL refresh_tokens.id uuid null=NO def=gen_random_uuid()
+COL refresh_tokens.replaced_at timestamp with time zone null=YES def=-
+COL refresh_tokens.replaced_by_id uuid null=YES def=-
 COL refresh_tokens.revoked boolean null=YES def=false
+COL refresh_tokens.session_id uuid null=YES def=-
 COL refresh_tokens.token_hash character varying(255) null=NO def=-
 COL refresh_tokens.user_id uuid null=NO def=-
 COL scans.completed_at timestamp with time zone null=YES def=-
@@ -59,6 +62,19 @@ COL token_ledger.id uuid null=NO def=gen_random_uuid()
 COL token_ledger.reason character varying(255) null=NO def=-
 COL token_ledger.scan_id uuid null=YES def=-
 COL token_ledger.workspace_id uuid null=NO def=-
+COL user_sessions.browser character varying(100) null=YES def=-
+COL user_sessions.city character varying(100) null=YES def=-
+COL user_sessions.country character varying(100) null=YES def=-
+COL user_sessions.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL user_sessions.device_name character varying(100) null=YES def=-
+COL user_sessions.id uuid null=NO def=-
+COL user_sessions.ip_address character varying(45) null=YES def=-
+COL user_sessions.last_active_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL user_sessions.os character varying(100) null=YES def=-
+COL user_sessions.revoke_reason character varying(50) null=YES def=-
+COL user_sessions.revoked_at timestamp with time zone null=YES def=-
+COL user_sessions.user_agent_raw character varying(500) null=YES def=-
+COL user_sessions.user_id uuid null=NO def=-
 COL users.activation_status USER-DEFINED null=NO def='active'::user_activation_status
 COL users.avatar_url text null=YES def=-
 COL users.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
@@ -118,6 +134,8 @@ CON password_reset_tokens password_reset_tokens_pkey PRIMARY KEY (id)
 CON password_reset_tokens password_reset_tokens_token_hash_key UNIQUE (token_hash)
 CON password_reset_tokens password_reset_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 CON refresh_tokens refresh_tokens_pkey PRIMARY KEY (id)
+CON refresh_tokens refresh_tokens_replaced_by_id_fkey FOREIGN KEY (replaced_by_id) REFERENCES refresh_tokens(id) ON DELETE SET NULL
+CON refresh_tokens refresh_tokens_session_id_fkey FOREIGN KEY (session_id) REFERENCES user_sessions(id) ON DELETE CASCADE
 CON refresh_tokens refresh_tokens_token_hash_key UNIQUE (token_hash)
 CON refresh_tokens refresh_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 CON scans scans_pkey PRIMARY KEY (id)
@@ -126,6 +144,8 @@ CON scans scans_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspac
 CON token_ledger token_ledger_pkey PRIMARY KEY (id)
 CON token_ledger token_ledger_scan_id_fkey FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE SET NULL
 CON token_ledger token_ledger_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+CON user_sessions user_sessions_pkey PRIMARY KEY (id)
+CON user_sessions user_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 CON users users_email_key UNIQUE (email)
 CON users users_pkey PRIMARY KEY (id)
 CON users users_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
@@ -167,7 +187,9 @@ IDX idx_token_ledger_workspace_id public.token_ledger USING btree (workspace_id)
 IDX idx_users_workspace_id public.users USING btree (workspace_id)
 IDX idx_vulnerabilities_scan_id public.vulnerabilities USING btree (scan_id)
 IDX ix_password_reset_tokens_user_id public.password_reset_tokens USING btree (user_id)
+IDX ix_refresh_tokens_session_id public.refresh_tokens USING btree (session_id)
 IDX ix_token_ledger_scan_id_reason_unique public.token_ledger USING btree (scan_id, reason) WHERE (scan_id IS NOT NULL)
+IDX ix_user_sessions_user_id public.user_sessions USING btree (user_id)
 IDX ix_workspace_invitations_workspace_id public.workspace_invitations USING btree (workspace_id)
 IDX ix_workspace_memberships_workspace_id public.workspace_memberships USING btree (workspace_id)
 IDX licenses_name_key public.licenses USING btree (name)
@@ -181,6 +203,7 @@ IDX refresh_tokens_token_hash_key public.refresh_tokens USING btree (token_hash)
 IDX scans_pkey public.scans USING btree (id)
 IDX scans_temporal_workflow_id_key public.scans USING btree (temporal_workflow_id)
 IDX token_ledger_pkey public.token_ledger USING btree (id)
+IDX user_sessions_pkey public.user_sessions USING btree (id)
 IDX users_email_key public.users USING btree (email)
 IDX users_pkey public.users USING btree (id)
 IDX vulnerabilities_pkey public.vulnerabilities USING btree (id)

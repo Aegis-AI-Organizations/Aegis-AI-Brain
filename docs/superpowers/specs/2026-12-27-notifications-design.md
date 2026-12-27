@@ -11,8 +11,9 @@ Invitations must also arrive by email (that already works, but the mail is a bar
 ## Goals
 - Bell icon at the top right of the Dashboard header, with an unread badge, opening a popover (no dedicated page).
 - Each row: relative age, short text, optional action buttons; clicking the row navigates to the related page.
-- A notification disappears once seen: when the popover is closed, every row it displayed is marked read and no longer listed.
-  Exception: a pending invitation stays until it is accepted, refused or expired, otherwise the invitee would lose the Accept / Refuse buttons.
+- Read state, not disappearance: unread rows are highlighted (accent bar) and counted by the badge; read rows are dimmed, stay at the bottom of the list
+  for 30 days, then are purged. Rows shown are marked read when the popover closes or when the row is clicked; "Tout marquer comme lu" clears the badge.
+  A pending invitation always stays active (Accept / Refuse) until accepted, refused or expired, whatever its read state.
 - Invitation rows carry Accept / Refuse. Clicking the row opens `/workspace-invitation` (the existing "Invitation
   à un espace partagé" page), which must work from an invitation id (no token in the URL) and gain a "Refuser" button.
 - Events in v1, with recipients:
@@ -71,7 +72,7 @@ Agent flapping: debounce offline/online notifications (at most one per agent per
 
 **Dashboard.** `NotificationBell` in the layout header next to `UserMenu`; popover modelled on `WorkspaceSwitcher`/`UserMenu` behaviour
 (outside click, Escape, focus return). Polling hook with 30 s interval, paused when hidden. Rows typed by `type` with an icon, text and optional actions;
-unknown types render a generic row. No "mark all as read" button (seen rows vanish by themselves); the badge counts unread rows. Empty and error states in French. `/workspace-invitation` accepts an id and offers Rejoindre / Refuser.
+unknown types render a generic row. "Tout marquer comme lu" button; the badge counts unread rows. Empty and error states in French. `/workspace-invitation` accepts an id and offers Rejoindre / Refuser.
 
 **Email.** Replace the inline HTML in `InviteWorkspaceMember` with a rendered template from `email_utils.py`
 (subject "Invitation à {espace}", button "Accepter l'invitation", same link as today).
@@ -87,8 +88,8 @@ unknown types render a generic row. No "mark all as read" button (seen rows vani
 - **`/workspace-invitation?id=`** resolves through `GET /workspaces/invitations/{id}`; the response still returns `invitation_token`
   to the owner (the Dashboard shows the link as a fallback), identical for existing and new accounts.
 
-- **"Seen"** means displayed in an opened popover that is then closed (or the row clicked); opening it and leaving the tab open does not consume rows.
-  Read rows are hidden, kept 30 days, then purged.
+- **"Seen"** means displayed in a popover that is then closed (or the row clicked); opening it and leaving it open does not mark rows read.
+  Hiding read rows after 24 h instead of 30 days is a possible later tweak, not v1.
 
 ## Left to the builder
 Exact table/column names and migration id, gRPC message shapes, pagination details, thresholds for low balance and

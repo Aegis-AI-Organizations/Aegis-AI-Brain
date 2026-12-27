@@ -23,6 +23,13 @@ COL licenses.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
 COL licenses.id uuid null=NO def=gen_random_uuid()
 COL licenses.license_status character varying(50) null=NO def='active'::character varying
 COL licenses.name character varying(255) null=NO def=-
+COL notifications.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL notifications.id uuid null=NO def=-
+COL notifications.payload jsonb null=NO def='{}'::jsonb
+COL notifications.read_at timestamp with time zone null=YES def=-
+COL notifications.type character varying(40) null=NO def=-
+COL notifications.user_id uuid null=NO def=-
+COL notifications.workspace_id uuid null=YES def=-
 COL onboarding_invitations.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
 COL onboarding_invitations.expires_at timestamp with time zone null=NO def=-
 COL onboarding_invitations.id uuid null=NO def=gen_random_uuid()
@@ -97,6 +104,7 @@ COL vulnerabilities.target_endpoint character varying(255) null=YES def=-
 COL vulnerabilities.vuln_type character varying(100) null=NO def=-
 COL workspace_invitations.consumed_at timestamp with time zone null=YES def=-
 COL workspace_invitations.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL workspace_invitations.declined_at timestamp with time zone null=YES def=-
 COL workspace_invitations.email character varying(255) null=NO def=-
 COL workspace_invitations.expires_at timestamp with time zone null=NO def=-
 COL workspace_invitations.id uuid null=NO def=-
@@ -127,6 +135,9 @@ CON evidences evidences_pkey PRIMARY KEY (id)
 CON evidences evidences_vulnerability_id_fkey FOREIGN KEY (vulnerability_id) REFERENCES vulnerabilities(id) ON DELETE CASCADE
 CON licenses licenses_name_key UNIQUE (name)
 CON licenses licenses_pkey PRIMARY KEY (id)
+CON notifications notifications_pkey PRIMARY KEY (id)
+CON notifications notifications_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+CON notifications notifications_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 CON onboarding_invitations onboarding_invitations_pkey PRIMARY KEY (id)
 CON onboarding_invitations onboarding_invitations_token_hash_key UNIQUE (token_hash)
 CON onboarding_invitations onboarding_invitations_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -186,6 +197,8 @@ IDX idx_token_ledger_created_at public.token_ledger USING btree (created_at)
 IDX idx_token_ledger_workspace_id public.token_ledger USING btree (workspace_id)
 IDX idx_users_workspace_id public.users USING btree (workspace_id)
 IDX idx_vulnerabilities_scan_id public.vulnerabilities USING btree (scan_id)
+IDX ix_notifications_unread public.notifications USING btree (user_id) WHERE (read_at IS NULL)
+IDX ix_notifications_user_created public.notifications USING btree (user_id, created_at DESC)
 IDX ix_password_reset_tokens_user_id public.password_reset_tokens USING btree (user_id)
 IDX ix_refresh_tokens_session_id public.refresh_tokens USING btree (session_id)
 IDX ix_token_ledger_scan_id_reason_unique public.token_ledger USING btree (scan_id, reason) WHERE (scan_id IS NOT NULL)
@@ -194,6 +207,7 @@ IDX ix_workspace_invitations_workspace_id public.workspace_invitations USING btr
 IDX ix_workspace_memberships_workspace_id public.workspace_memberships USING btree (workspace_id)
 IDX licenses_name_key public.licenses USING btree (name)
 IDX licenses_pkey public.licenses USING btree (id)
+IDX notifications_pkey public.notifications USING btree (id)
 IDX onboarding_invitations_pkey public.onboarding_invitations USING btree (id)
 IDX onboarding_invitations_token_hash_key public.onboarding_invitations USING btree (token_hash)
 IDX password_reset_tokens_pkey public.password_reset_tokens USING btree (id)

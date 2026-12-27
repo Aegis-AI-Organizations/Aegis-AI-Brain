@@ -157,9 +157,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         ip_address = _sanitize_ip(ip_address)
         user_agent = user_agent[:USER_AGENT_MAX_LEN] if user_agent else None
         session_id = uuid.uuid4()
-        access_token = self._access_token_for_user(
-            db, user, session_id=str(session_id)
-        )
+        access_token = self._access_token_for_user(db, user, session_id=str(session_id))
         if access_token is None:
             raise ValueError("No accessible workspace")
         device = parse_user_agent(user_agent)

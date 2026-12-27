@@ -13,7 +13,11 @@ def _detect_browser(user_agent: str) -> str | None:
         return "Firefox"
     # Chrome on iOS and Chromium-based UAs also contain "Safari/";
     # real Safari has "Version/" and no "Chrome/".
-    if re.search(r"Safari/", user_agent) and re.search(r"Version/", user_agent) and not re.search(r"Chrome/", user_agent):
+    if (
+        re.search(r"Safari/", user_agent)
+        and re.search(r"Version/", user_agent)
+        and not re.search(r"Chrome/", user_agent)
+    ):
         return "Safari"
     return None
 
@@ -38,7 +42,11 @@ def _detect_device_name(user_agent: str) -> str | None:
     if re.search(r"iPad", user_agent):
         return "iPad"
     if re.search(r"Android", user_agent):
-        return "Téléphone Android" if re.search(r"Mobile", user_agent) else "Tablette Android"
+        return (
+            "Téléphone Android"
+            if re.search(r"Mobile", user_agent)
+            else "Tablette Android"
+        )
     if re.search(r"Macintosh", user_agent):
         return "Mac"
     if re.search(r"Windows NT", user_agent):

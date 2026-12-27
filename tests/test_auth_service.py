@@ -121,9 +121,7 @@ async def test_login_db_error(auth_service, mock_db):
     assert response.access_token == ""
 
 
-CHROME_MAC_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/131.0.0.0 Safari/537.36"
-)
+CHROME_MAC_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X) Chrome/131.0.0.0 Safari/537.36"
 
 
 def _login_user():
@@ -290,9 +288,10 @@ async def test_refresh_rotates_token_and_returns_new_refresh_token(
     new_tokens = _added(mock_db, RefreshToken)
     assert len(new_tokens) == 1
     assert new_tokens[0].session_id == session.id
-    assert new_tokens[0].token_hash == hashlib.sha256(
-        response.refresh_token.encode()
-    ).hexdigest()
+    assert (
+        new_tokens[0].token_hash
+        == hashlib.sha256(response.refresh_token.encode()).hexdigest()
+    )
 
 
 @pytest.mark.asyncio
@@ -1084,7 +1083,11 @@ def test_generate_access_token_session_id_optional(auth_service):
 
 
 def _identity(user_id, session_id=None):
-    ident = {"user_id": str(user_id), "workspace_id": str(uuid.uuid4()), "role": "owner"}
+    ident = {
+        "user_id": str(user_id),
+        "workspace_id": str(uuid.uuid4()),
+        "role": "owner",
+    }
     if session_id is not None:
         ident["session_id"] = str(session_id)
     return ident
@@ -1099,8 +1102,12 @@ async def test_list_sessions_marks_current_session(auth_service, mock_db):
     user_id = uuid.uuid4()
     now = datetime.now(timezone.utc)
     current = _make_session(
-        user_id, device_name="Mac", browser="Chrome", os="macOS",
-        created_at=now, last_active_at=now,
+        user_id,
+        device_name="Mac",
+        browser="Chrome",
+        os="macOS",
+        created_at=now,
+        last_active_at=now,
     )
     other = _make_session(user_id, created_at=now, last_active_at=now)
     mock_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
@@ -1254,7 +1261,8 @@ async def test_revoke_other_sessions_commits_even_if_redis_marking_fails(
     mock_db.query.return_value.filter.return_value.all.return_value = others
 
     with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked", side_effect=RuntimeError("redis down")
+        "grpc_services.auth.mark_session_revoked",
+        side_effect=RuntimeError("redis down"),
     ):
         mock_get_id.return_value = _identity(user_id, uuid.uuid4())
         response = await auth_service.RevokeOtherSessions(
@@ -1373,7 +1381,8 @@ async def test_refresh_reuse_detection_commits_even_if_redis_marking_fails(
     context = MagicMock()
 
     with patch(
-        "grpc_services.auth.mark_session_revoked", side_effect=RuntimeError("redis down")
+        "grpc_services.auth.mark_session_revoked",
+        side_effect=RuntimeError("redis down"),
     ):
         await auth_service.Refresh(
             auth_pb2.RefreshRequest(refresh_token="old_token"), context

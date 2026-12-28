@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from config.config import LOW_BALANCE_THRESHOLD
 from models.notification import Notification
@@ -113,6 +113,13 @@ def notify_agent_event(db, agent, type: str) -> None:
             owner_ids = workspace_owner_ids(db, agent.workspace_id)
             if not owner_ids:
                 return
+            if db.get_bind().dialect.name == "postgresql":
+                # Serialize concurrent events of one agent so the debounce
+                # check below cannot race (released at transaction end).
+                db.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                    {"k": agent_id},
+                )
             cutoff = datetime.now(timezone.utc) - AGENT_EVENT_DEBOUNCE
             recent = db.execute(
                 select(Notification.user_id, Notification.payload).where(

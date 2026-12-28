@@ -357,3 +357,18 @@ def test_notify_workspace_members_dedupe_by_scan_adds_not_exists():
     assert params.count("s1") == 2
     notify_workspace_members(cur, w, "report_ready", {"scan_id": "s1"})
     assert cur.execute.call_args.args[1].count("s1") == 0
+
+
+def test_notify_agent_event_takes_advisory_lock_on_postgres():
+    from types import SimpleNamespace
+
+    from services.notifications import notify_agent_event
+
+    db = MagicMock()
+    db.get_bind.return_value.dialect.name = "postgresql"
+    db.execute.return_value.scalars.return_value.all.return_value = [uuid.uuid4()]
+    db.execute.return_value.all.return_value = []
+    agent = SimpleNamespace(id=uuid.uuid4(), name="a", workspace_id=uuid.uuid4())
+    notify_agent_event(db, agent, "agent_connected")
+    sqls = [str(c.args[0]) for c in db.execute.call_args_list]
+    assert any("pg_advisory_xact_lock" in q for q in sqls)

@@ -149,7 +149,9 @@ class NotificationService(notification_pb2_grpc.NotificationServiceServicer):
                 db.execute(delete(Notification).where(Notification.created_at < cutoff))
                 db.commit()
             visible = _visible(user_id, active)
-            query = select(Notification).where(visible, Notification.created_at >= cutoff)
+            query = select(Notification).where(
+                visible, Notification.created_at >= cutoff
+            )
             if before is not None:
                 b_ts, b_id = before
                 if b_id is None:

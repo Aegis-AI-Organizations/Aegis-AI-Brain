@@ -202,7 +202,10 @@ async def test_before_cursor_tiebreaks_on_id(factory):
         for _ in range(3):
             db.add(
                 Notification(
-                    user_id=u, workspace_id=w1, type="scan_completed", payload={},
+                    user_id=u,
+                    workspace_id=w1,
+                    type="scan_completed",
+                    payload={},
                     created_at=ts,
                 )
             )
@@ -216,7 +219,7 @@ async def test_before_cursor_tiebreaks_on_id(factory):
             seen.append(n.id)
             cursor = n.created_at.ToDatetime().isoformat() + "Z|" + n.id
             page = await list_(svc(factory), limit=1, before=cursor)
-        bad = await svc(factory)._list_sync(
+        bad = svc(factory)._list_sync(
             {"user_id": str(u), "workspace_id": str(w1)},
             notification_pb2.ListNotificationsRequest(before="2020-01-01T00:00:00Z|x"),
         )

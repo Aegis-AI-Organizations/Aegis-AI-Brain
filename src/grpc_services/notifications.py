@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -25,6 +26,33 @@ logger = logging.getLogger(__name__)
 RETENTION = timedelta(days=30)
 DEFAULT_LIMIT = 30
 MAX_LIMIT = 100
+MAX_MARK_IDS = 200
+PURGE_INTERVAL_SECONDS = 3600
+_last_purge = 0.0  # monotonic time of the last purge in this process
+
+
+def _purge_due() -> bool:
+    """True at most once per PURGE_INTERVAL_SECONDS per process."""
+    global _last_purge
+    now = time.monotonic()
+    if _last_purge and now - _last_purge < PURGE_INTERVAL_SECONDS:
+        return False
+    _last_purge = now
+    return True
+
+
+def _parse_cursor(value):
+    """Parse ``<iso timestamp>`` or ``<iso timestamp>|<notification id>``."""
+    ts, _, nid = value.partition("|")
+    created = _aware(datetime.fromisoformat(ts.replace("Z", "+00:00"))).astimezone(
+        timezone.utc
+    )
+    if not nid:
+        return created, None
+    parsed = _parse_uuid(nid)
+    if parsed is None:
+        raise ValueError("bad cursor id")
+    return created, parsed
 
 
 def _aware(dt):
@@ -112,23 +140,30 @@ class NotificationService(notification_pb2_grpc.NotificationServiceServicer):
         before = None
         if request.before:
             try:
-                before = _aware(
-                    datetime.fromisoformat(request.before.replace("Z", "+00:00"))
-                ).astimezone(timezone.utc)
+                before = _parse_cursor(request.before)
             except ValueError:
                 return None
         with self.session_factory() as db:
-            db.execute(
-                delete(Notification).where(
-                    Notification.user_id == user_id,
-                    Notification.created_at < datetime.now(timezone.utc) - RETENTION,
-                )
-            )
-            db.commit()
+            cutoff = datetime.now(timezone.utc) - RETENTION
+            if _purge_due():
+                db.execute(delete(Notification).where(Notification.created_at < cutoff))
+                db.commit()
             visible = _visible(user_id, active)
-            query = select(Notification).where(visible)
+            query = select(Notification).where(visible, Notification.created_at >= cutoff)
             if before is not None:
-                query = query.where(Notification.created_at < before)
+                b_ts, b_id = before
+                if b_id is None:
+                    query = query.where(Notification.created_at < b_ts)
+                else:
+                    query = query.where(
+                        or_(
+                            Notification.created_at < b_ts,
+                            and_(
+                                Notification.created_at == b_ts,
+                                Notification.id < b_id,
+                            ),
+                        )
+                    )
             rows = list(
                 db.scalars(
                     query.order_by(
@@ -170,7 +205,7 @@ class NotificationService(notification_pb2_grpc.NotificationServiceServicer):
             visible = _visible(user_id, active)
             stmt = update(Notification).where(visible, Notification.read_at.is_(None))
             if not request.all:
-                ids = [i for i in map(_parse_uuid, request.ids) if i]
+                ids = [i for i in map(_parse_uuid, request.ids) if i][:MAX_MARK_IDS]
                 stmt = stmt.where(Notification.id.in_(ids)) if ids else None
             if stmt is not None:
                 db.execute(

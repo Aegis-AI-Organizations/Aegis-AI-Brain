@@ -42,9 +42,8 @@ def _notify_scan_members(
             if type in NOTIFY_STATUS_TYPES.values():
                 payload["target"] = target or ""
             payload.update(extra or {})
-            notify_workspace_members(
-                cur, workspace_id, type, payload, dedupe_by_scan=dedupe
-            )
+            opts = {"dedupe_by_scan": True} if dedupe else {}
+            notify_workspace_members(cur, workspace_id, type, payload, **opts)
             cur.execute("RELEASE SAVEPOINT notif")
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT notif")

@@ -21,6 +21,7 @@ from config.config import (
 )
 import aegis.v2.agent_pb2 as agent_pb2
 import aegis.v2.agent_pb2_grpc as agent_pb2_grpc
+from services.notifications import notify_agent_event
 from utils.token_utils import is_valid_agent_token_format
 
 logger = logging.getLogger("aegis_brain_agent")
@@ -170,13 +171,15 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                 )
 
                 if existing:
+                    was_offline = (existing.status or "").upper() == "OFFLINE"
                     existing.token_hash = token_hash
                     existing.status = "IDLE"
                     existing.last_seen = datetime.now(timezone.utc)
                     agent = existing
                 else:
+                    was_offline = True
                     agent = Agent(
-                        id=str(uuid.uuid4()),
+                        id=uuid.uuid4(),
                         workspace_id=workspace_id,
                         name=agent_name,
                         status="IDLE",
@@ -184,6 +187,9 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                     )
                     db.add(agent)
 
+                if was_offline:
+                    db.flush()
+                    notify_agent_event(db, agent, "agent_connected")
                 db.commit()
                 return str(agent.id)
 
@@ -214,9 +220,12 @@ class AgentService(agent_pb2_grpc.AgentServiceServicer):
                 agent = db.query(Agent).filter(Agent.id == request.agent_id).first()
                 if not agent:
                     return None
+                was_offline = (agent.status or "").upper() == "OFFLINE"
                 agent.status = status_to_save
                 agent.last_seen = datetime.now(timezone.utc)
                 workspace_id = str(agent.workspace_id)
+                if was_offline and status_to_save.upper() in {"IDLE", "ONLINE"}:
+                    notify_agent_event(db, agent, "agent_connected")
                 db.commit()
                 return workspace_id
 

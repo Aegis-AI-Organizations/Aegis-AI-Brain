@@ -1139,9 +1139,10 @@ async def test_revoke_session_rejects_session_belonging_to_another_user(
     mock_db.get.return_value = foreign
     context = MagicMock()
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked"
-    ) as mock_mark:
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch("grpc_services.auth.mark_session_revoked") as mock_mark,
+    ):
         mock_get_id.return_value = _identity(user_id, uuid.uuid4())
         response = await auth_service.RevokeSession(
             auth_pb2.RevokeSessionRequest(session_id=str(foreign.id)), context
@@ -1160,9 +1161,10 @@ async def test_revoke_session_can_revoke_the_current_session(auth_service, mock_
     session = _make_session(user_id)
     mock_db.get.return_value = session
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked"
-    ) as mock_mark:
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch("grpc_services.auth.mark_session_revoked") as mock_mark,
+    ):
         mock_get_id.return_value = _identity(user_id, session.id)
         response = await auth_service.RevokeSession(
             auth_pb2.RevokeSessionRequest(session_id=str(session.id)), MagicMock()
@@ -1186,9 +1188,10 @@ async def test_revoke_session_is_idempotent_and_validates_uuid(auth_service, moc
     session.revoked_at = datetime.now(timezone.utc)
     mock_db.get.return_value = session
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked"
-    ) as mock_mark:
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch("grpc_services.auth.mark_session_revoked") as mock_mark,
+    ):
         mock_get_id.return_value = _identity(user_id)
         response = await auth_service.RevokeSession(
             auth_pb2.RevokeSessionRequest(session_id=str(session.id)), MagicMock()
@@ -1214,9 +1217,10 @@ async def test_revoke_other_sessions_returns_zero_when_only_current_session_exis
     # The DB query excludes the current session, so nothing comes back.
     mock_db.query.return_value.filter.return_value.all.return_value = []
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked"
-    ) as mock_mark:
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch("grpc_services.auth.mark_session_revoked") as mock_mark,
+    ):
         mock_get_id.return_value = _identity(user_id, current.id)
         response = await auth_service.RevokeOtherSessions(
             auth_pb2.RevokeOtherSessionsRequest(), MagicMock()
@@ -1234,9 +1238,10 @@ async def test_revoke_other_sessions_revokes_all_but_current(auth_service, mock_
     others = [_make_session(user_id), _make_session(user_id)]
     mock_db.query.return_value.filter.return_value.all.return_value = others
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked"
-    ) as mock_mark:
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch("grpc_services.auth.mark_session_revoked") as mock_mark,
+    ):
         mock_get_id.return_value = _identity(user_id, current.id)
         response = await auth_service.RevokeOtherSessions(
             auth_pb2.RevokeOtherSessionsRequest(), MagicMock()
@@ -1260,9 +1265,12 @@ async def test_revoke_other_sessions_commits_even_if_redis_marking_fails(
     others = [_make_session(user_id), _make_session(user_id)]
     mock_db.query.return_value.filter.return_value.all.return_value = others
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked",
-        side_effect=RuntimeError("redis down"),
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch(
+            "grpc_services.auth.mark_session_revoked",
+            side_effect=RuntimeError("redis down"),
+        ),
     ):
         mock_get_id.return_value = _identity(user_id, uuid.uuid4())
         response = await auth_service.RevokeOtherSessions(
@@ -1293,9 +1301,10 @@ async def test_update_password_revokes_other_sessions_keeps_current(
     identity = _identity(user.id, current.id)
     identity["workspace_id"] = str(user.workspace_id)
 
-    with patch("grpc_services.utils.get_identity") as mock_get_id, patch(
-        "grpc_services.auth.mark_session_revoked"
-    ) as mock_mark:
+    with (
+        patch("grpc_services.utils.get_identity") as mock_get_id,
+        patch("grpc_services.auth.mark_session_revoked") as mock_mark,
+    ):
         mock_get_id.return_value = identity
         response = await auth_service.UpdatePassword(
             auth_pb2.UpdatePasswordRequest(
@@ -1541,3 +1550,72 @@ async def test_login_keeps_valid_ip_and_bounds_failed_login_audit(
     assert log.action == "login.failed"
     assert len(log.target_id) == 100
     assert log.ip_address == "203.0.113.5"
+
+
+@pytest.mark.asyncio
+async def test_register_backfills_pending_invitations():
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from models import Base, WorkspaceInvitation
+    from models.notification import Notification
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(timezone.utc)
+    with factory() as db:
+        owner = User(email="owner@example.com", password_hash="h", role=UserRole.owner)
+        db.add(owner)
+        db.flush()
+        company = Workspace(name="Team", owner_id=owner.id, visibility="shared")
+        db.add(company)
+        db.flush()
+
+        def inv(token, **kw):
+            base = dict(
+                workspace_id=company.id,
+                email="new@example.com",
+                role=UserRole.viewer,
+                token_hash=token,
+                expires_at=now + timedelta(hours=1),
+                invited_by=owner.id,
+            )
+            base.update(kw)
+            row = WorkspaceInvitation(**base)
+            db.add(row)
+            return row
+
+        pending = inv("t1")
+        inv("t2", declined_at=now)
+        inv("t3", consumed_at=now)
+        inv("t4", expires_at=now - timedelta(hours=1))
+        inv("t5", email="other@example.com")
+        db.commit()
+        pending_id = str(pending.id)
+
+    service = AuthService()
+    service._session_factory = factory
+    _, error = service._register_db_sync(
+        auth_pb2.RegisterRequest(
+            name="New", email="New@Example.com", password="correct horse battery"
+        )
+    )
+    assert error.name == "SUCCESS"
+    with factory() as db:
+        new_user = db.scalars(select(User).where(User.email == "new@example.com")).one()
+        rows = db.scalars(select(Notification)).all()
+        assert len(rows) == 1
+        assert rows[0].user_id == new_user.id
+        assert rows[0].type == "invitation_received"
+        assert rows[0].workspace_id is not None
+        assert rows[0].payload == {
+            "invitation_id": pending_id,
+            "workspace_name": "Team",
+            "role": "viewer",
+            "invited_by_email": "owner@example.com",
+        }
+    engine.dispose()

@@ -8,6 +8,7 @@ import aegis.v2.scan_pb2_grpc as scan_pb2_grpc
 import aegis.v2.vulnerability_pb2_grpc as vulnerability_pb2_grpc
 import aegis.v2.company_pb2_grpc as company_pb2_grpc
 import aegis.v2.billing_pb2_grpc as billing_pb2_grpc
+import aegis.v2.notification_pb2_grpc as notification_pb2_grpc
 import aegis.v2.agent_pb2_grpc as agent_pb2_grpc
 import aegis.v2.internal_auth_pb2_grpc as internal_auth_pb2_grpc
 
@@ -24,6 +25,7 @@ from grpc_services.scans import ScanService
 from grpc_services.vulnerabilities import VulnerabilityService
 from grpc_services.workspace import WorkspaceService
 from grpc_services.billing import BillingService
+from grpc_services.notifications import NotificationService
 from grpc_services.agent import AgentService
 from grpc_services.internal_auth import InternalAuthService
 from grpc_services.interceptors import AuthInterceptor
@@ -63,6 +65,9 @@ async def serve(port: str, temporal_client=None):
         WorkspaceService(email_service=email_service), server
     )
     billing_pb2_grpc.add_BillingServiceServicer_to_server(BillingService(), server)
+    notification_pb2_grpc.add_NotificationServiceServicer_to_server(
+        NotificationService(), server
+    )
     agent_pb2_grpc.add_AgentServiceServicer_to_server(
         AgentService(temporal_client), server
     )

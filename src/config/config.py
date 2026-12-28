@@ -9,6 +9,9 @@ DEPLOYER_TASK_QUEUE = os.getenv("DEPLOYER_TASK_QUEUE", "DEPLOYER_TASK_QUEUE")
 GRAPH_PENTEST_TASK_QUEUE = os.getenv("GRAPH_PENTEST_TASK_QUEUE", "PENTEST_TASK_QUEUE")
 CREWAI_TASK_QUEUE = os.getenv("CREWAI_TASK_QUEUE", "CREWAI_TASK_QUEUE")
 
+# Token balance below which workspace owners get a "low balance" notification.
+LOW_BALANCE_THRESHOLD = int(os.getenv("LOW_BALANCE_THRESHOLD", "50"))
+
 # Proof-schema enforcement at Brain ingestion.
 # Default false: the Brain keeps its contract §6 behaviour (reject a
 # non-conforming finding and continue). When true (reference scenario), a

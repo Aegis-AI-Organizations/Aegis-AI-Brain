@@ -12,6 +12,7 @@ from models.token_ledger import TokenLedger
 from models.agent import Agent
 from models.workspace_membership import WorkspaceMembership
 from models.workspace_invitation import WorkspaceInvitation
+from models.notification import Notification
 
 __all__ = [
     "Base",
@@ -32,4 +33,5 @@ __all__ = [
     "Agent",
     "WorkspaceMembership",
     "WorkspaceInvitation",
+    "Notification",
 ]

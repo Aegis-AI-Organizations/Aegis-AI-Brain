@@ -25,6 +25,8 @@ from models.audit_log import AuditLog
 from models.password_reset_token import PasswordResetToken
 from models.user import User, UserActivationStatus, UserRole
 from models.workspace_membership import WorkspaceMembership
+from models.workspace_invitation import WorkspaceInvitation
+from services.notifications import invitation_received_payload, notify_users
 from utils.auth_utils import verify_password, hash_password
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
@@ -186,6 +188,33 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         )
         return access_token, raw_refresh_token
 
+    @staticmethod
+    def _notify_pending_invitations(db, user):
+        """Show invitations sent before sign-up in the new user's bell."""
+        now = datetime.now(timezone.utc)
+        pending = (
+            db.query(WorkspaceInvitation)
+            .filter(
+                WorkspaceInvitation.email == user.email,
+                WorkspaceInvitation.consumed_at.is_(None),
+                WorkspaceInvitation.declined_at.is_(None),
+                WorkspaceInvitation.expires_at > now,
+            )
+            .all()
+        )
+        for invitation in pending:
+            workspace = db.get(Workspace, invitation.workspace_id)
+            inviter = db.get(User, invitation.invited_by)
+            if workspace is None or inviter is None:
+                continue
+            notify_users(
+                db,
+                [user.id],
+                "invitation_received",
+                invitation_received_payload(invitation, workspace.name, inviter.email),
+                workspace.id,
+            )
+
     def _register_db_sync(
         self,
         request: auth_pb2.RegisterRequest,
@@ -238,6 +267,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     TokenLedger(workspace_id=workspace.id, amount=100, reason="welcome")
                 )
                 db.flush()
+                self._notify_pending_invitations(db, user)
                 access_token, refresh_token = self._create_session_tokens(
                     db, user, ip_address, user_agent
                 )

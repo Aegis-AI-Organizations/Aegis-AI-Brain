@@ -4,10 +4,46 @@ import logging
 import json
 from reports.engine import build_report
 from services.proof_contract import dedupe_findings
+from services.notifications import notify_workspace_members
 
 logger = logging.getLogger(__name__)
 
 TERMINAL_SCAN_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
+NOTIFY_STATUS_TYPES = {"COMPLETED": "scan_completed", "FAILED": "scan_failed"}
+
+
+def _notify_scan_members(
+    cur, scan_id: str, type: str, extra: dict | None = None, scan_row=None
+) -> None:
+    """Fan a notification out to the scan's workspace members, never raising.
+
+    Runs inside a SAVEPOINT so a failed INSERT cannot abort the caller's
+    transaction. ``scan_row`` is an optional ``(workspace_id, target)`` tuple.
+    """
+    try:
+        cur.execute("SAVEPOINT notif")
+        try:
+            if scan_row is None:
+                cur.execute(
+                    "SELECT workspace_id, target_image FROM scans WHERE id = %s",
+                    (scan_id,),
+                )
+                scan_row = cur.fetchone()
+            workspace_id, target = scan_row[0], scan_row[1]
+            if workspace_id is None:
+                cur.execute("RELEASE SAVEPOINT notif")
+                return
+            payload = {"scan_id": str(scan_id)}
+            if type in NOTIFY_STATUS_TYPES.values():
+                payload["target"] = target or ""
+            payload.update(extra or {})
+            notify_workspace_members(cur, workspace_id, type, payload)
+            cur.execute("RELEASE SAVEPOINT notif")
+        except Exception:
+            cur.execute("ROLLBACK TO SAVEPOINT notif")
+            raise
+    except Exception as e:
+        logger.warning(f"Could not create {type} notification for scan {scan_id}: {e}")
 
 
 def _execute_status_update(scan_id: str, new_status: str):
@@ -19,6 +55,14 @@ def _execute_status_update(scan_id: str, new_status: str):
 
     try:
         cur = conn.cursor()
+        notify_type = NOTIFY_STATUS_TYPES.get(new_status)
+        previous = None
+        if notify_type:
+            cur.execute(
+                "SELECT status, workspace_id, target_image FROM scans WHERE id = %s FOR UPDATE",
+                (scan_id,),
+            )
+            previous = cur.fetchone()
         if new_status in TERMINAL_SCAN_STATUSES:
             cur.execute(
                 "UPDATE scans SET status = %s, completed_at = CURRENT_TIMESTAMP WHERE id = %s",
@@ -31,6 +75,11 @@ def _execute_status_update(scan_id: str, new_status: str):
 
         if cur.rowcount == 0:
             raise Exception(f"Scan ID {scan_id} not found to update")
+
+        if notify_type and previous is not None and previous[0] != new_status:
+            _notify_scan_members(
+                cur, scan_id, notify_type, scan_row=(previous[1], previous[2])
+            )
 
         conn.commit()
         cur.close()
@@ -188,6 +237,16 @@ def _execute_save_vulnerabilities(scan_id: str, vulnerabilities: list) -> int:
                     ),
                 )
 
+        critical_count = sum(
+            1
+            for v in vulnerabilities
+            if str(v.get("severity") or "").upper() == "CRITICAL"
+        )
+        if critical_count:
+            _notify_scan_members(
+                cur, scan_id, "critical_vulnerability", {"count": critical_count}
+            )
+
         conn.commit()
         cur.close()
         logger.info(f"Saved {len(vulnerabilities)} vulnerabilities for scan {scan_id}")
@@ -243,6 +302,8 @@ def _execute_generate_and_store_pdf_report(
 
         if cur.rowcount == 0:
             raise Exception(f"Scan ID {scan_id} not found to store PDF report")
+
+        _notify_scan_members(cur, scan_id, "report_ready")
 
         conn.commit()
         cur.close()

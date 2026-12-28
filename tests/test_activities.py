@@ -78,6 +78,7 @@ async def test_update_scan_status_success():
     mock_conn = MagicMock()
     mock_cursor = mock_conn.cursor.return_value
     mock_cursor.rowcount = 1
+    mock_cursor.fetchone.return_value = ("COMPLETED", None, "img")
 
     with patch("activities.db_activities.get_db_connection", return_value=mock_conn):
         activity_env = ActivityEnvironment()
@@ -86,8 +87,7 @@ async def test_update_scan_status_success():
         )
 
         assert "Successfully updated scan test-scan-123 to status COMPLETED" in result
-        mock_cursor.execute.assert_called_once()
-        sql_query, query_params = mock_cursor.execute.call_args[0]
+        sql_query, query_params = mock_cursor.execute.call_args_list[1][0]
         assert "completed_at = CURRENT_TIMESTAMP" in sql_query
         assert query_params == ("COMPLETED", "test-scan-123")
         mock_conn.commit.assert_called_once()
@@ -312,8 +312,7 @@ async def test_generate_and_store_pdf_report_success():
         assert (
             "Successfully generated and stored PDF report for scan scan-123" in result
         )
-        mock_cursor.execute.assert_called_once()
-        sql_query, query_params = mock_cursor.execute.call_args[0]
+        sql_query, query_params = mock_cursor.execute.call_args_list[0][0]
         assert "UPDATE scans SET report_pdf = %s WHERE id = %s" in sql_query
         assert query_params[1] == "scan-123"
         assert isinstance(query_params[0], bytes)
@@ -460,3 +459,106 @@ async def test_save_vulnerabilities_persists_remediation():
     sql, params = mock_cursor.execute.call_args_list[0].args
     assert "remediation" in sql
     assert params[-1] == "Use parameterized queries instead of string-concatenated SQL."
+
+
+def _notif_conn(previous=None, scan_row=("ws-1", "target-img")):
+    conn = MagicMock()
+    cur = conn.cursor.return_value
+    cur.rowcount = 1
+    cur.fetchone.side_effect = [x for x in (previous, scan_row) if x is not None]
+    return conn, cur
+
+
+@pytest.mark.asyncio
+async def test_scan_completed_notifies_members_once():
+    conn, cur = _notif_conn(previous=("ATTACKING", "ws-1", "target-img"))
+    with (
+        patch("activities.db_activities.get_db_connection", return_value=conn),
+        patch("activities.db_activities.notify_workspace_members") as notify,
+    ):
+        env = ActivityEnvironment()
+        await env.run(update_scan_status, "scan-1", "COMPLETED")
+        notify.assert_called_once_with(
+            cur,
+            "ws-1",
+            "scan_completed",
+            {"scan_id": "scan-1", "target": "target-img"},
+        )
+        # Re-applying the same terminal status is not a transition.
+        conn2, cur2 = _notif_conn(previous=("COMPLETED", "ws-1", "target-img"))
+        with patch("activities.db_activities.get_db_connection", return_value=conn2):
+            await env.run(update_scan_status, "scan-1", "COMPLETED")
+        assert notify.call_count == 1
+
+        conn3, cur3 = _notif_conn(previous=("ATTACKING", "ws-1", "target-img"))
+        with patch("activities.db_activities.get_db_connection", return_value=conn3):
+            await env.run(update_scan_status, "scan-1", "FAILED")
+        assert notify.call_args.args[2] == "scan_failed"
+    conn.commit.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_scan_does_not_notify():
+    conn, cur = _notif_conn(previous=("ATTACKING", "ws-1", "target-img"))
+    with (
+        patch("activities.db_activities.get_db_connection", return_value=conn),
+        patch("activities.db_activities.notify_workspace_members") as notify,
+    ):
+        await ActivityEnvironment().run(update_scan_status, "scan-1", "CANCELLED")
+    notify.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_200_findings_one_critical_notification():
+    conn, cur = _notif_conn()
+    findings = [
+        {
+            "vuln_type": f"T{i}",
+            "severity": "critical" if i % 2 else "HIGH",
+            "target_endpoint": f"http://t/{i}",
+            "description": f"d{i}",
+        }
+        for i in range(200)
+    ]
+    cur.fetchone.side_effect = None
+    cur.fetchone.return_value = ["vid"]
+    with (
+        patch("activities.db_activities.get_db_connection", return_value=conn),
+        patch("activities.db_activities.notify_workspace_members") as notify,
+    ):
+        cur.fetchone.side_effect = [["vid"]] * 200 + [("ws-1", "img")]
+        await ActivityEnvironment().run(save_vulnerabilities, "scan-1", findings)
+    notify.assert_called_once_with(
+        cur, "ws-1", "critical_vulnerability", {"scan_id": "scan-1", "count": 100}
+    )
+
+
+@pytest.mark.asyncio
+async def test_notification_failure_does_not_break_activity():
+    conn, cur = _notif_conn(previous=("ATTACKING", "ws-1", "img"))
+    with (
+        patch("activities.db_activities.get_db_connection", return_value=conn),
+        patch(
+            "activities.db_activities.notify_workspace_members",
+            side_effect=RuntimeError("boom"),
+        ),
+    ):
+        result = await ActivityEnvironment().run(
+            update_scan_status, "scan-1", "COMPLETED"
+        )
+    assert "Successfully updated" in result
+    conn.commit.assert_called_once()
+    conn.rollback.assert_not_called()
+    sql = [c.args[0] for c in cur.execute.call_args_list]
+    assert "ROLLBACK TO SAVEPOINT notif" in sql
+
+
+@pytest.mark.asyncio
+async def test_report_ready_notifies():
+    conn, cur = _notif_conn()
+    with (
+        patch("activities.db_activities.get_db_connection", return_value=conn),
+        patch("activities.db_activities.notify_workspace_members") as notify,
+    ):
+        await ActivityEnvironment().run(generate_and_store_pdf_report, "scan-1", [])
+    notify.assert_called_once_with(cur, "ws-1", "report_ready", {"scan_id": "scan-1"})

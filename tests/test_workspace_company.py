@@ -216,13 +216,14 @@ async def test_invitation_is_shared_email_bound_expiring_and_single_use(workspac
         )
         assert accepted.workspace.id == workspace_id
         context = MagicMock()
-        await service.AcceptWorkspaceInvitation(
+        again = await service.AcceptWorkspaceInvitation(
             company_pb2.AcceptWorkspaceInvitationRequest(
                 invitation_token=invited.invitation_token
             ),
             context,
         )
-        context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)
+        assert again.workspace.id == workspace_id  # same final state
+        context.set_code.assert_not_called()
     finally:
         verified_identity.reset(guest_identity)
     with workspace_db() as db:
@@ -419,3 +420,380 @@ def test_legacy_invitation_creates_membership_only_in_shared_workspace(workspace
             db.get(WorkspaceMembership, (user.id, uuid.UUID(shared_id))).role
             == UserRole.viewer
         )
+
+
+def _seed_shared_workspace(workspace_db, guest_email="guest@example.com"):
+    """Owner + shared workspace (+ optional existing guest user)."""
+    with workspace_db() as db:
+        owner = User(
+            email="owner@example.com", password_hash="hash", role=UserRole.owner
+        )
+        db.add(owner)
+        guest = None
+        if guest_email:
+            guest = User(email=guest_email, password_hash="hash")
+            db.add(guest)
+        db.flush()
+        company = Workspace(name="Team", owner_id=owner.id, visibility="shared")
+        db.add(company)
+        db.flush()
+        db.add(
+            WorkspaceMembership(
+                user_id=owner.id, workspace_id=company.id, role=UserRole.owner
+            )
+        )
+        db.commit()
+        return (
+            str(owner.id),
+            str(guest.id) if guest else None,
+            str(company.id),
+        )
+
+
+def _service(workspace_db):
+    service = WorkspaceService(email_service=MagicMock())
+    service._session_factory = workspace_db
+    return service
+
+
+async def _invite(service, owner_id, workspace_id, email):
+    token = verified_identity.set(
+        {"user_id": owner_id, "workspace_id": workspace_id, "role": "owner"}
+    )
+    try:
+        return await service.InviteWorkspaceMember(
+            company_pb2.InviteWorkspaceMemberRequest(email=email, role="viewer"),
+            MagicMock(),
+        )
+    finally:
+        verified_identity.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_invite_creates_notification_for_existing_user(workspace_db):
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    invited = await _invite(service, owner_id, workspace_id, "Guest@Example.com")
+    assert invited.invitation_token
+    with workspace_db() as db:
+        invitation = db.scalars(select(WorkspaceInvitation)).one()
+        row = db.scalars(select(Notification)).one()
+        assert str(row.user_id) == guest_id
+        assert row.type == "invitation_received"
+        assert str(row.workspace_id) == workspace_id
+        assert row.payload == {
+            "invitation_id": str(invitation.id),
+            "workspace_name": "Team",
+            "role": "viewer",
+            "invited_by_email": "owner@example.com",
+        }
+    subject = service.email_service.send_email.call_args.args[1]
+    assert subject == "Invitation à Team"
+
+
+@pytest.mark.asyncio
+async def test_invite_unknown_email_creates_no_notification(workspace_db):
+    from models.notification import Notification
+
+    owner_id, _, workspace_id = _seed_shared_workspace(workspace_db, guest_email=None)
+    service = _service(workspace_db)
+    invited = await _invite(service, owner_id, workspace_id, "nobody@example.com")
+    assert invited.invitation_token
+    with workspace_db() as db:
+        assert db.scalars(select(Notification)).all() == []
+        assert len(db.scalars(select(WorkspaceInvitation)).all()) == 1
+
+
+async def _as(user_id, fn):
+    token = verified_identity.set({"user_id": user_id, "workspace_id": "", "role": ""})
+    try:
+        return await fn()
+    finally:
+        verified_identity.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_accept_by_id_wrong_email_denied(workspace_db):
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    await _invite(service, owner_id, workspace_id, "guest@example.com")
+    with workspace_db() as db:
+        invitation_id = str(db.scalars(select(WorkspaceInvitation)).one().id)
+
+    for rpc, req, resp in (
+        (
+            service.AcceptWorkspaceInvitationById,
+            company_pb2.AcceptWorkspaceInvitationByIdRequest,
+            None,
+        ),
+        (
+            service.DeclineWorkspaceInvitation,
+            company_pb2.DeclineWorkspaceInvitationRequest,
+            None,
+        ),
+        (
+            service.GetWorkspaceInvitation,
+            company_pb2.GetWorkspaceInvitationRequest,
+            None,
+        ),
+    ):
+        context = MagicMock()
+        await _as(owner_id, lambda: rpc(req(invitation_id=invitation_id), context))
+        context.set_code.assert_called_with(grpc.StatusCode.PERMISSION_DENIED)
+    context = MagicMock()
+    await _as(
+        guest_id,
+        lambda: service.GetWorkspaceInvitation(
+            company_pb2.GetWorkspaceInvitationRequest(invitation_id=str(uuid.uuid4())),
+            context,
+        ),
+    )
+    context.set_code.assert_called_with(grpc.StatusCode.NOT_FOUND)
+    with workspace_db() as db:
+        assert db.get(
+            WorkspaceMembership, (uuid.UUID(owner_id), uuid.UUID(workspace_id))
+        )
+        assert len(db.scalars(select(WorkspaceMembership)).all()) == 1
+
+
+@pytest.mark.asyncio
+async def test_accept_by_id_twice_is_idempotent(workspace_db):
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    await _invite(service, owner_id, workspace_id, "guest@example.com")
+    with workspace_db() as db:
+        invitation_id = str(db.scalars(select(WorkspaceInvitation)).one().id)
+
+    got = await _as(
+        guest_id,
+        lambda: service.GetWorkspaceInvitation(
+            company_pb2.GetWorkspaceInvitationRequest(invitation_id=invitation_id),
+            MagicMock(),
+        ),
+    )
+    assert got.state == "pending"
+    assert got.workspace_name == "Team"
+    assert got.invited_by_email == "owner@example.com"
+    for _ in range(2):
+        context = MagicMock()
+        accepted = await _as(
+            guest_id,
+            lambda: service.AcceptWorkspaceInvitationById(
+                company_pb2.AcceptWorkspaceInvitationByIdRequest(
+                    invitation_id=invitation_id
+                ),
+                context,
+            ),
+        )
+        assert accepted.workspace.id == workspace_id
+        context.set_code.assert_not_called()
+    with workspace_db() as db:
+        assert len(db.scalars(select(WorkspaceMembership)).all()) == 2
+        rows = db.scalars(
+            select(Notification).where(Notification.type == "invitation_accepted")
+        ).all()
+        assert len(rows) == 1
+        assert str(rows[0].user_id) == owner_id
+        assert rows[0].payload == {
+            "invitation_id": invitation_id,
+            "workspace_name": "Team",
+            "member_email": "guest@example.com",
+        }
+
+
+@pytest.mark.asyncio
+async def test_decline_notifies_owner_and_allows_reinvite(workspace_db):
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    await _invite(service, owner_id, workspace_id, "guest@example.com")
+    with workspace_db() as db:
+        invitation_id = str(db.scalars(select(WorkspaceInvitation)).one().id)
+    for _ in range(2):  # idempotent
+        context = MagicMock()
+        await _as(
+            guest_id,
+            lambda: service.DeclineWorkspaceInvitation(
+                company_pb2.DeclineWorkspaceInvitationRequest(
+                    invitation_id=invitation_id
+                ),
+                context,
+            ),
+        )
+        context.set_code.assert_not_called()
+    with workspace_db() as db:
+        assert db.scalars(select(WorkspaceInvitation)).one().declined_at is not None
+        rows = db.scalars(
+            select(Notification).where(Notification.type == "invitation_declined")
+        ).all()
+        assert len(rows) == 1 and str(rows[0].user_id) == owner_id
+        assert len(db.scalars(select(WorkspaceMembership)).all()) == 1
+    # A declined invitation cannot be accepted any more...
+    context = MagicMock()
+    await _as(
+        guest_id,
+        lambda: service.AcceptWorkspaceInvitationById(
+            company_pb2.AcceptWorkspaceInvitationByIdRequest(
+                invitation_id=invitation_id
+            ),
+            context,
+        ),
+    )
+    context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)
+    # ...but the owner can invite the same email again.
+    again = await _invite(service, owner_id, workspace_id, "guest@example.com")
+    assert again.invitation_token
+    with workspace_db() as db:
+        assert len(db.scalars(select(WorkspaceInvitation)).all()) == 2
+
+
+@pytest.mark.asyncio
+async def test_accept_by_token_after_accept_by_id_is_idempotent(workspace_db):
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    invited = await _invite(service, owner_id, workspace_id, "guest@example.com")
+    with workspace_db() as db:
+        invitation_id = str(db.scalars(select(WorkspaceInvitation)).one().id)
+    await _as(
+        guest_id,
+        lambda: service.AcceptWorkspaceInvitationById(
+            company_pb2.AcceptWorkspaceInvitationByIdRequest(
+                invitation_id=invitation_id
+            ),
+            MagicMock(),
+        ),
+    )
+    context = MagicMock()
+    via_link = await _as(
+        guest_id,
+        lambda: service.AcceptWorkspaceInvitation(
+            company_pb2.AcceptWorkspaceInvitationRequest(
+                invitation_token=invited.invitation_token
+            ),
+            context,
+        ),
+    )
+    assert via_link.workspace.id == workspace_id
+    context.set_code.assert_not_called()
+    with workspace_db() as db:
+        assert len(db.scalars(select(WorkspaceMembership)).all()) == 2
+        assert (
+            len(
+                db.scalars(
+                    select(Notification).where(
+                        Notification.type == "invitation_accepted"
+                    )
+                ).all()
+            )
+            == 1
+        )
+        # Consumed but the caller is no longer a member: still rejected.
+        db.delete(
+            db.get(WorkspaceMembership, (uuid.UUID(guest_id), uuid.UUID(workspace_id)))
+        )
+        db.commit()
+    context = MagicMock()
+    await _as(
+        guest_id,
+        lambda: service.AcceptWorkspaceInvitation(
+            company_pb2.AcceptWorkspaceInvitationRequest(
+                invitation_token=invited.invitation_token
+            ),
+            context,
+        ),
+    )
+    context.set_code.assert_called_with(grpc.StatusCode.INVALID_ARGUMENT)
+
+
+async def _as_owner(owner_id, workspace_id, fn):
+    token = verified_identity.set(
+        {"user_id": owner_id, "workspace_id": workspace_id, "role": "owner"}
+    )
+    try:
+        return await fn()
+    finally:
+        verified_identity.reset(token)
+
+
+def _add_member(workspace_db, guest_id, workspace_id):
+    with workspace_db() as db:
+        db.add(
+            WorkspaceMembership(
+                user_id=uuid.UUID(guest_id),
+                workspace_id=uuid.UUID(workspace_id),
+                role=UserRole.viewer,
+            )
+        )
+        db.commit()
+
+
+@pytest.mark.asyncio
+async def test_role_change_notifies_member(workspace_db):
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    _add_member(workspace_db, guest_id, workspace_id)
+    service = _service(workspace_db)
+
+    def update(role):
+        return lambda: service.UpdateWorkspaceMember(
+            company_pb2.UpdateWorkspaceMemberRequest(user_id=guest_id, role=role),
+            MagicMock(),
+        )
+
+    await _as_owner(owner_id, workspace_id, update("operateur"))
+    # Same role again: no extra notification.
+    await _as_owner(owner_id, workspace_id, update("operateur"))
+    with workspace_db() as db:
+        row = db.scalars(select(Notification)).one()
+        assert str(row.user_id) == guest_id
+        assert row.type == "role_changed"
+        assert row.payload == {"workspace_name": "Team", "role": "operateur"}
+
+
+@pytest.mark.asyncio
+async def test_removal_notifies_member_and_hides_workspace_rows(workspace_db):
+    from grpc_services.notifications import _visible
+    from models.notification import Notification
+
+    owner_id, guest_id, workspace_id = _seed_shared_workspace(workspace_db)
+    _add_member(workspace_db, guest_id, workspace_id)
+    service = _service(workspace_db)
+    with workspace_db() as db:
+        db.add(
+            Notification(
+                user_id=uuid.UUID(guest_id),
+                workspace_id=uuid.UUID(workspace_id),
+                type="scan_completed",
+                payload={},
+            )
+        )
+        db.commit()
+    removed = await _as_owner(
+        owner_id,
+        workspace_id,
+        lambda: service.RemoveWorkspaceMember(
+            company_pb2.RemoveWorkspaceMemberRequest(user_id=guest_id), MagicMock()
+        ),
+    )
+    assert removed.success
+    with workspace_db() as db:
+        row = db.scalars(
+            select(Notification).where(Notification.type == "removed_from_workspace")
+        ).one()
+        assert str(row.user_id) == guest_id
+        assert str(row.workspace_id) == workspace_id
+        assert row.payload == {"workspace_name": "Team"}
+        visible = db.scalars(
+            select(Notification).where(
+                _visible(uuid.UUID(guest_id), uuid.UUID(workspace_id))
+            )
+        ).all()
+        assert [n.type for n in visible] == ["removed_from_workspace"]

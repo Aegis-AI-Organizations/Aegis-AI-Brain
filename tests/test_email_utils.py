@@ -300,3 +300,36 @@ def test_production_email_service_requires_api_key():
             html_body="<p>Hello</p>",
             text_body="Hello",
         )
+
+
+def test_invitation_email_has_button_and_link():
+    from utils.email_utils import (
+        render_workspace_invitation_email,
+        send_workspace_invitation_email,
+    )
+
+    subject, html_body, text_body = render_workspace_invitation_email(
+        workspace_name="Team <b>",
+        inviter_email="owner@example.com",
+        url="https://app.example.com/workspace-invitation?token=abc&x=1",
+    )
+    assert subject == "Invitation à Team <b>"
+    assert "Accepter l&#x27;invitation" in html_body  # HTML-escaped apostrophe
+    assert 'href="https://app.example.com/workspace-invitation?token=abc&amp;x=1"' in (
+        html_body
+    )
+    assert "Team &lt;b&gt;" in html_body and "Team <b>" not in html_body
+    assert "owner@example.com" in html_body
+    assert "https://app.example.com/workspace-invitation?token=abc&x=1" in text_body
+    assert "owner@example.com" in text_body
+
+    service = MagicMock()
+    send_workspace_invitation_email(
+        to="guest@example.com",
+        workspace_name="Team",
+        inviter_email="owner@example.com",
+        url="https://app.example.com/x",
+        email_service=service,
+    )
+    service.send_email.assert_called_once()
+    assert service.send_email.call_args.args[1] == "Invitation à Team"

@@ -4,6 +4,7 @@ import redis.asyncio as redis
 from sqlalchemy.orm import Session
 from config.db import get_engine
 from models.agent import Agent
+from services.notifications import notify_agent_event
 from config.config import REDIS_HOST, REDIS_PORT, REDIS_PASSWORD
 
 logger = logging.getLogger("aegis_brain.agent_watcher")
@@ -55,6 +56,7 @@ class AgentWatcher:
                 agent = session.query(Agent).filter(Agent.id == agent_id).first()
                 if agent:
                     agent.status = "OFFLINE"
+                    notify_agent_event(session, agent, "agent_disconnected")
                     session.commit()
                     logger.info(f"✅ Agent {agent_id} status updated to OFFLINE")
                 else:

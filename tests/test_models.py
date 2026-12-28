@@ -13,6 +13,8 @@ from models import (
     Scan,
     Vulnerability,
     Evidence,
+    Notification,
+    WorkspaceInvitation,
 )
 from datetime import datetime, timedelta, UTC
 import uuid
@@ -182,3 +184,37 @@ def test_password_reset_token_is_expired_and_is_used():
     assert token.is_used is False
     token.used_at = datetime.now(UTC)
     assert token.is_used is True
+
+
+def test_notification_and_declined_invitation(db_session: Session):
+    """Notifications persist with JSON payload; invitations record declined_at."""
+    workspace = Workspace(name="Notif Co")
+    user = User(email="notif@test.com", password_hash="hash")
+    db_session.add_all([workspace, user])
+    db_session.commit()
+
+    notification = Notification(
+        user_id=user.id,
+        workspace_id=workspace.id,
+        type="invitation_declined",
+        payload={"email": "x@test.com"},
+    )
+    declined_at = datetime.now(UTC)
+    invitation = WorkspaceInvitation(
+        workspace_id=workspace.id,
+        email="x@test.com",
+        role=UserRole.admin,
+        token_hash="decl_hash",
+        expires_at=declined_at + timedelta(hours=1),
+        invited_by=user.id,
+        declined_at=declined_at,
+    )
+    db_session.add_all([notification, invitation])
+    db_session.commit()
+    db_session.expire_all()
+
+    assert notification.id is not None
+    assert notification.read_at is None
+    assert notification.payload == {"email": "x@test.com"}
+    assert notification.created_at is not None
+    assert invitation.declined_at is not None

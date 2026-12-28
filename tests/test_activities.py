@@ -529,7 +529,10 @@ async def test_200_findings_one_critical_notification():
         cur.fetchone.side_effect = [["vid"]] * 200 + [("ws-1", "img")]
         await ActivityEnvironment().run(save_vulnerabilities, "scan-1", findings)
     notify.assert_called_once_with(
-        cur, "ws-1", "critical_vulnerability", {"scan_id": "scan-1", "count": 100},
+        cur,
+        "ws-1",
+        "critical_vulnerability",
+        {"scan_id": "scan-1", "count": 100},
         dedupe_by_scan=True,
     )
 

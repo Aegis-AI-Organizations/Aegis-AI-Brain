@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from aegis.v2 import notification_pb2
+import grpc_services.notifications as notif_grpc
 from grpc_services.notifications import NotificationService
 from grpc_services.utils import verified_identity
 from models import (
@@ -167,7 +168,8 @@ async def test_mark_read_ignores_foreign_ids(factory):
 
 
 @pytest.mark.asyncio
-async def test_purges_older_than_30_days(factory):
+async def test_purges_older_than_30_days(factory, monkeypatch):
+    monkeypatch.setattr(notif_grpc, "_last_purge", 0.0)
     u, o, (w1, w2, w3) = seed(factory)
     add(factory, u, "scan_completed", w1, timedelta(days=31))
     keep = add(factory, u, "scan_completed", w1, timedelta(days=29))
@@ -179,8 +181,69 @@ async def test_purges_older_than_30_days(factory):
         verified_identity.reset(tok)
     assert [n.id for n in res.notifications] == [keep]
     with factory() as db:
-        # only the caller's expired rows are purged
-        assert db.query(Notification).count() == 2
+        assert db.query(Notification).count() == 1
+    # second poll within the interval neither purges nor shows expired rows
+    late = add(factory, u, "scan_completed", w1, timedelta(days=40))
+    tok = as_user(u, w1)
+    try:
+        res = await list_(svc(factory))
+    finally:
+        verified_identity.reset(tok)
+    assert [n.id for n in res.notifications] == [keep]
+    with factory() as db:
+        assert db.get(Notification, uuid.UUID(late)) is not None
+
+
+@pytest.mark.asyncio
+async def test_before_cursor_tiebreaks_on_id(factory):
+    u, o, (w1, _, _) = seed(factory)
+    with factory() as db:
+        ts = _now() - timedelta(minutes=1)
+        for _ in range(3):
+            db.add(
+                Notification(
+                    user_id=u,
+                    workspace_id=w1,
+                    type="scan_completed",
+                    payload={},
+                    created_at=ts,
+                )
+            )
+        db.commit()
+    tok = as_user(u, w1)
+    try:
+        seen = []
+        page = await list_(svc(factory), limit=1)
+        while page.notifications:
+            n = page.notifications[0]
+            seen.append(n.id)
+            cursor = n.created_at.ToDatetime().isoformat() + "Z|" + n.id
+            page = await list_(svc(factory), limit=1, before=cursor)
+        bad = svc(factory)._list_sync(
+            {"user_id": str(u), "workspace_id": str(w1)},
+            notification_pb2.ListNotificationsRequest(before="2020-01-01T00:00:00Z|x"),
+        )
+    finally:
+        verified_identity.reset(tok)
+    assert len(seen) == 3 and len(set(seen)) == 3
+    assert bad is None
+
+
+@pytest.mark.asyncio
+async def test_mark_read_caps_ids_at_200(factory):
+    u, o, (w1, _, _) = seed(factory)
+    ids = [add(factory, u, "scan_completed", w1) for _ in range(3)]
+    tok = as_user(u, w1)
+    try:
+        monkey = notif_grpc.MAX_MARK_IDS
+        notif_grpc.MAX_MARK_IDS = 2
+        res = await svc(factory).MarkNotificationsRead(
+            notification_pb2.MarkNotificationsReadRequest(ids=ids), MagicMock()
+        )
+    finally:
+        notif_grpc.MAX_MARK_IDS = monkey
+        verified_identity.reset(tok)
+    assert res.unread_count == 1
 
 
 @pytest.mark.asyncio
@@ -280,3 +343,32 @@ def test_notify_workspace_members_runs_insert_select():
     sql, params = cur.execute.call_args.args
     assert "INSERT INTO notifications" in sql and "workspace_memberships" in sql
     assert json.dumps({"x": 1}) in params and ["owner"] in params
+
+
+def test_notify_workspace_members_dedupe_by_scan_adds_not_exists():
+    cur = MagicMock()
+    cur.rowcount = 0
+    w = uuid.uuid4()
+    notify_workspace_members(
+        cur, w, "report_ready", {"scan_id": "s1"}, dedupe_by_scan=True
+    )
+    sql, params = cur.execute.call_args.args
+    assert "NOT EXISTS" in sql
+    assert params.count("s1") == 2
+    notify_workspace_members(cur, w, "report_ready", {"scan_id": "s1"})
+    assert cur.execute.call_args.args[1].count("s1") == 0
+
+
+def test_notify_agent_event_takes_advisory_lock_on_postgres():
+    from types import SimpleNamespace
+
+    from services.notifications import notify_agent_event
+
+    db = MagicMock()
+    db.get_bind.return_value.dialect.name = "postgresql"
+    db.execute.return_value.scalars.return_value.all.return_value = [uuid.uuid4()]
+    db.execute.return_value.all.return_value = []
+    agent = SimpleNamespace(id=uuid.uuid4(), name="a", workspace_id=uuid.uuid4())
+    notify_agent_event(db, agent, "agent_connected")
+    sqls = [str(c.args[0]) for c in db.execute.call_args_list]
+    assert any("pg_advisory_xact_lock" in q for q in sqls)

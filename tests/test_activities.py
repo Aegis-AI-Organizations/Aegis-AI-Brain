@@ -529,7 +529,11 @@ async def test_200_findings_one_critical_notification():
         cur.fetchone.side_effect = [["vid"]] * 200 + [("ws-1", "img")]
         await ActivityEnvironment().run(save_vulnerabilities, "scan-1", findings)
     notify.assert_called_once_with(
-        cur, "ws-1", "critical_vulnerability", {"scan_id": "scan-1", "count": 100}
+        cur,
+        "ws-1",
+        "critical_vulnerability",
+        {"scan_id": "scan-1", "count": 100},
+        dedupe_by_scan=True,
     )
 
 
@@ -561,4 +565,6 @@ async def test_report_ready_notifies():
         patch("activities.db_activities.notify_workspace_members") as notify,
     ):
         await ActivityEnvironment().run(generate_and_store_pdf_report, "scan-1", [])
-    notify.assert_called_once_with(cur, "ws-1", "report_ready", {"scan_id": "scan-1"})
+    notify.assert_called_once_with(
+        cur, "ws-1", "report_ready", {"scan_id": "scan-1"}, dedupe_by_scan=True
+    )

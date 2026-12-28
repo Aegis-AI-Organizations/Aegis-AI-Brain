@@ -4,6 +4,7 @@
 # source: aegis/v2/agent.proto
 # Protobuf Python Version: 5.29.3
 """Generated protocol buffer code."""
+
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import descriptor_pool as _descriptor_pool
 from google.protobuf import runtime_version as _runtime_version
@@ -17,40 +18,44 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x14\x61\x65gis/v2/agent.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"@\n\x14RegisterAgentRequest\x12\x14\n\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name\"U\n\x15RegisterAgentResponse\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12!\n\x0c\x61gent_secret\x18\x02 \x01(\tR\x0b\x61gentSecret\"n\n\x18UpdateAgentStatusRequest\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12\x16\n\x06status\x18\x02 \x01(\tR\x06status\x12\x1f\n\x0bpayload_key\x18\x03 \x01(\tR\npayloadKey\"5\n\x19UpdateAgentStatusResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success\"p\n\x14GetUploadLinkRequest\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12\x1a\n\x08\x66ilename\x18\x02 \x01(\tR\x08\x66ilename\x12!\n\x0c\x63ontent_type\x18\x03 \x01(\tR\x0b\x63ontentType\"b\n\x15GetUploadLinkResponse\x12\x10\n\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n\x06method\x18\x02 \x01(\tR\x06method\x12\x1f\n\x0bobject_name\x18\x03 \x01(\tR\nobjectName\"M\n\x18VerifyAgentSecretRequest\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12\x16\n\x06secret\x18\x02 \x01(\tR\x06secret\"N\n\x19VerifyAgentSecretResponse\x12\x14\n\x05valid\x18\x01 \x01(\x08R\x05valid\x12\x1b\n\ttenant_id\x18\x02 \x01(\tR\x08tenantId\"\xe0\x01\n\x0b\x41gentRecord\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12!\n\x0cworkspace_id\x18\x02 \x01(\tR\x0bworkspaceId\x12\x12\n\x04name\x18\x03 \x01(\tR\x04name\x12\x16\n\x06status\x18\x04 \x01(\tR\x06status\x12\x37\n\tlast_seen\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x08lastSeen\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\"6\n\x11ListAgentsRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\"C\n\x12ListAgentsResponse\x12-\n\x06\x61gents\x18\x01 \x03(\x0b\x32\x15.aegis.v2.AgentRecordR\x06\x61gents\"A\n\x1cGetAgentStatusSummaryRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId\"\xc9\x01\n\x1dGetAgentStatusSummaryResponse\x12!\n\x0ctotal_agents\x18\x01 \x01(\x05R\x0btotalAgents\x12#\n\ractive_agents\x18\x02 \x01(\x05R\x0c\x61\x63tiveAgents\x12\'\n\x0finactive_agents\x18\x03 \x01(\x05R\x0einactiveAgents\x12\x37\n\tlast_seen\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x08lastSeen2\xa1\x04\n\x0c\x41gentService\x12P\n\rRegisterAgent\x12\x1e.aegis.v2.RegisterAgentRequest\x1a\x1f.aegis.v2.RegisterAgentResponse\x12\\\n\x11UpdateAgentStatus\x12\".aegis.v2.UpdateAgentStatusRequest\x1a#.aegis.v2.UpdateAgentStatusResponse\x12P\n\rGetUploadLink\x12\x1e.aegis.v2.GetUploadLinkRequest\x1a\x1f.aegis.v2.GetUploadLinkResponse\x12\\\n\x11VerifyAgentSecret\x12\".aegis.v2.VerifyAgentSecretRequest\x1a#.aegis.v2.VerifyAgentSecretResponse\x12G\n\nListAgents\x12\x1b.aegis.v2.ListAgentsRequest\x1a\x1c.aegis.v2.ListAgentsResponse\x12h\n\x15GetAgentStatusSummary\x12&.aegis.v2.GetAgentStatusSummaryRequest\x1a\'.aegis.v2.GetAgentStatusSummaryResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
+    b'\n\x14\x61\x65gis/v2/agent.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto"@\n\x14RegisterAgentRequest\x12\x14\n\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n\x04name\x18\x02 \x01(\tR\x04name"U\n\x15RegisterAgentResponse\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12!\n\x0c\x61gent_secret\x18\x02 \x01(\tR\x0b\x61gentSecret"n\n\x18UpdateAgentStatusRequest\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12\x16\n\x06status\x18\x02 \x01(\tR\x06status\x12\x1f\n\x0bpayload_key\x18\x03 \x01(\tR\npayloadKey"5\n\x19UpdateAgentStatusResponse\x12\x18\n\x07success\x18\x01 \x01(\x08R\x07success"p\n\x14GetUploadLinkRequest\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12\x1a\n\x08\x66ilename\x18\x02 \x01(\tR\x08\x66ilename\x12!\n\x0c\x63ontent_type\x18\x03 \x01(\tR\x0b\x63ontentType"b\n\x15GetUploadLinkResponse\x12\x10\n\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n\x06method\x18\x02 \x01(\tR\x06method\x12\x1f\n\x0bobject_name\x18\x03 \x01(\tR\nobjectName"M\n\x18VerifyAgentSecretRequest\x12\x19\n\x08\x61gent_id\x18\x01 \x01(\tR\x07\x61gentId\x12\x16\n\x06secret\x18\x02 \x01(\tR\x06secret"N\n\x19VerifyAgentSecretResponse\x12\x14\n\x05valid\x18\x01 \x01(\x08R\x05valid\x12\x1b\n\ttenant_id\x18\x02 \x01(\tR\x08tenantId"\xe0\x01\n\x0b\x41gentRecord\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12!\n\x0cworkspace_id\x18\x02 \x01(\tR\x0bworkspaceId\x12\x12\n\x04name\x18\x03 \x01(\tR\x04name\x12\x16\n\x06status\x18\x04 \x01(\tR\x06status\x12\x37\n\tlast_seen\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x08lastSeen\x12\x39\n\ncreated_at\x18\x06 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt"6\n\x11ListAgentsRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId"C\n\x12ListAgentsResponse\x12-\n\x06\x61gents\x18\x01 \x03(\x0b\x32\x15.aegis.v2.AgentRecordR\x06\x61gents"A\n\x1cGetAgentStatusSummaryRequest\x12!\n\x0cworkspace_id\x18\x01 \x01(\tR\x0bworkspaceId"\xc9\x01\n\x1dGetAgentStatusSummaryResponse\x12!\n\x0ctotal_agents\x18\x01 \x01(\x05R\x0btotalAgents\x12#\n\ractive_agents\x18\x02 \x01(\x05R\x0c\x61\x63tiveAgents\x12\'\n\x0finactive_agents\x18\x03 \x01(\x05R\x0einactiveAgents\x12\x37\n\tlast_seen\x18\x04 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\x08lastSeen2\xa1\x04\n\x0c\x41gentService\x12P\n\rRegisterAgent\x12\x1e.aegis.v2.RegisterAgentRequest\x1a\x1f.aegis.v2.RegisterAgentResponse\x12\\\n\x11UpdateAgentStatus\x12".aegis.v2.UpdateAgentStatusRequest\x1a#.aegis.v2.UpdateAgentStatusResponse\x12P\n\rGetUploadLink\x12\x1e.aegis.v2.GetUploadLinkRequest\x1a\x1f.aegis.v2.GetUploadLinkResponse\x12\\\n\x11VerifyAgentSecret\x12".aegis.v2.VerifyAgentSecretRequest\x1a#.aegis.v2.VerifyAgentSecretResponse\x12G\n\nListAgents\x12\x1b.aegis.v2.ListAgentsRequest\x1a\x1c.aegis.v2.ListAgentsResponse\x12h\n\x15GetAgentStatusSummary\x12&.aegis.v2.GetAgentStatusSummaryRequest\x1a\'.aegis.v2.GetAgentStatusSummaryResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3'
+)
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
-_builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'aegis.v2.agent_pb2', _globals)
+_builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, "aegis.v2.agent_pb2", _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
-  _globals['DESCRIPTOR']._loaded_options = None
-  _globals['DESCRIPTOR']._serialized_options = b'ZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2'
-  _globals['_REGISTERAGENTREQUEST']._serialized_start=67
-  _globals['_REGISTERAGENTREQUEST']._serialized_end=131
-  _globals['_REGISTERAGENTRESPONSE']._serialized_start=133
-  _globals['_REGISTERAGENTRESPONSE']._serialized_end=218
-  _globals['_UPDATEAGENTSTATUSREQUEST']._serialized_start=220
-  _globals['_UPDATEAGENTSTATUSREQUEST']._serialized_end=330
-  _globals['_UPDATEAGENTSTATUSRESPONSE']._serialized_start=332
-  _globals['_UPDATEAGENTSTATUSRESPONSE']._serialized_end=385
-  _globals['_GETUPLOADLINKREQUEST']._serialized_start=387
-  _globals['_GETUPLOADLINKREQUEST']._serialized_end=499
-  _globals['_GETUPLOADLINKRESPONSE']._serialized_start=501
-  _globals['_GETUPLOADLINKRESPONSE']._serialized_end=599
-  _globals['_VERIFYAGENTSECRETREQUEST']._serialized_start=601
-  _globals['_VERIFYAGENTSECRETREQUEST']._serialized_end=678
-  _globals['_VERIFYAGENTSECRETRESPONSE']._serialized_start=680
-  _globals['_VERIFYAGENTSECRETRESPONSE']._serialized_end=758
-  _globals['_AGENTRECORD']._serialized_start=761
-  _globals['_AGENTRECORD']._serialized_end=985
-  _globals['_LISTAGENTSREQUEST']._serialized_start=987
-  _globals['_LISTAGENTSREQUEST']._serialized_end=1041
-  _globals['_LISTAGENTSRESPONSE']._serialized_start=1043
-  _globals['_LISTAGENTSRESPONSE']._serialized_end=1110
-  _globals['_GETAGENTSTATUSSUMMARYREQUEST']._serialized_start=1112
-  _globals['_GETAGENTSTATUSSUMMARYREQUEST']._serialized_end=1177
-  _globals['_GETAGENTSTATUSSUMMARYRESPONSE']._serialized_start=1180
-  _globals['_GETAGENTSTATUSSUMMARYRESPONSE']._serialized_end=1381
-  _globals['_AGENTSERVICE']._serialized_start=1384
-  _globals['_AGENTSERVICE']._serialized_end=1929
+    _globals["DESCRIPTOR"]._loaded_options = None
+    _globals[
+        "DESCRIPTOR"
+    ]._serialized_options = b"ZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2"
+    _globals["_REGISTERAGENTREQUEST"]._serialized_start = 67
+    _globals["_REGISTERAGENTREQUEST"]._serialized_end = 131
+    _globals["_REGISTERAGENTRESPONSE"]._serialized_start = 133
+    _globals["_REGISTERAGENTRESPONSE"]._serialized_end = 218
+    _globals["_UPDATEAGENTSTATUSREQUEST"]._serialized_start = 220
+    _globals["_UPDATEAGENTSTATUSREQUEST"]._serialized_end = 330
+    _globals["_UPDATEAGENTSTATUSRESPONSE"]._serialized_start = 332
+    _globals["_UPDATEAGENTSTATUSRESPONSE"]._serialized_end = 385
+    _globals["_GETUPLOADLINKREQUEST"]._serialized_start = 387
+    _globals["_GETUPLOADLINKREQUEST"]._serialized_end = 499
+    _globals["_GETUPLOADLINKRESPONSE"]._serialized_start = 501
+    _globals["_GETUPLOADLINKRESPONSE"]._serialized_end = 599
+    _globals["_VERIFYAGENTSECRETREQUEST"]._serialized_start = 601
+    _globals["_VERIFYAGENTSECRETREQUEST"]._serialized_end = 678
+    _globals["_VERIFYAGENTSECRETRESPONSE"]._serialized_start = 680
+    _globals["_VERIFYAGENTSECRETRESPONSE"]._serialized_end = 758
+    _globals["_AGENTRECORD"]._serialized_start = 761
+    _globals["_AGENTRECORD"]._serialized_end = 985
+    _globals["_LISTAGENTSREQUEST"]._serialized_start = 987
+    _globals["_LISTAGENTSREQUEST"]._serialized_end = 1041
+    _globals["_LISTAGENTSRESPONSE"]._serialized_start = 1043
+    _globals["_LISTAGENTSRESPONSE"]._serialized_end = 1110
+    _globals["_GETAGENTSTATUSSUMMARYREQUEST"]._serialized_start = 1112
+    _globals["_GETAGENTSTATUSSUMMARYREQUEST"]._serialized_end = 1177
+    _globals["_GETAGENTSTATUSSUMMARYRESPONSE"]._serialized_start = 1180
+    _globals["_GETAGENTSTATUSSUMMARYRESPONSE"]._serialized_end = 1381
+    _globals["_AGENTSERVICE"]._serialized_start = 1384
+    _globals["_AGENTSERVICE"]._serialized_end = 1929
 # @@protoc_insertion_point(module_scope)

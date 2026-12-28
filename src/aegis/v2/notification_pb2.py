@@ -4,6 +4,7 @@
 # source: aegis/v2/notification.proto
 # Protobuf Python Version: 5.29.3
 """Generated protocol buffer code."""
+
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import descriptor_pool as _descriptor_pool
 from google.protobuf import runtime_version as _runtime_version
@@ -17,24 +18,30 @@ _sym_db = _symbol_database.Default()
 from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1b\x61\x65gis/v2/notification.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto\"H\n\x18ListNotificationsRequest\x12\x14\n\x05limit\x18\x01 \x01(\x05R\x05limit\x12\x16\n\x06\x62\x65\x66ore\x18\x02 \x01(\tR\x06\x62\x65\x66ore\"\xea\x01\n\x0cNotification\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04type\x18\x02 \x01(\tR\x04type\x12!\n\x0cworkspace_id\x18\x03 \x01(\tR\x0bworkspaceId\x12!\n\x0cpayload_json\x18\x04 \x01(\tR\x0bpayloadJson\x12\x39\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n\x04read\x18\x06 \x01(\x08R\x04read\x12!\n\x0c\x61\x63tion_state\x18\x07 \x01(\tR\x0b\x61\x63tionState\"|\n\x19ListNotificationsResponse\x12<\n\rnotifications\x18\x01 \x03(\x0b\x32\x16.aegis.v2.NotificationR\rnotifications\x12!\n\x0cunread_count\x18\x02 \x01(\x05R\x0bunreadCount\"B\n\x1cMarkNotificationsReadRequest\x12\x10\n\x03ids\x18\x01 \x03(\tR\x03ids\x12\x10\n\x03\x61ll\x18\x02 \x01(\x08R\x03\x61ll\"B\n\x1dMarkNotificationsReadResponse\x12!\n\x0cunread_count\x18\x01 \x01(\x05R\x0bunreadCount2\xdd\x01\n\x13NotificationService\x12\\\n\x11ListNotifications\x12\".aegis.v2.ListNotificationsRequest\x1a#.aegis.v2.ListNotificationsResponse\x12h\n\x15MarkNotificationsRead\x12&.aegis.v2.MarkNotificationsReadRequest\x1a\'.aegis.v2.MarkNotificationsReadResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
+    b'\n\x1b\x61\x65gis/v2/notification.proto\x12\x08\x61\x65gis.v2\x1a\x1fgoogle/protobuf/timestamp.proto"H\n\x18ListNotificationsRequest\x12\x14\n\x05limit\x18\x01 \x01(\x05R\x05limit\x12\x16\n\x06\x62\x65\x66ore\x18\x02 \x01(\tR\x06\x62\x65\x66ore"\xea\x01\n\x0cNotification\x12\x0e\n\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n\x04type\x18\x02 \x01(\tR\x04type\x12!\n\x0cworkspace_id\x18\x03 \x01(\tR\x0bworkspaceId\x12!\n\x0cpayload_json\x18\x04 \x01(\tR\x0bpayloadJson\x12\x39\n\ncreated_at\x18\x05 \x01(\x0b\x32\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n\x04read\x18\x06 \x01(\x08R\x04read\x12!\n\x0c\x61\x63tion_state\x18\x07 \x01(\tR\x0b\x61\x63tionState"|\n\x19ListNotificationsResponse\x12<\n\rnotifications\x18\x01 \x03(\x0b\x32\x16.aegis.v2.NotificationR\rnotifications\x12!\n\x0cunread_count\x18\x02 \x01(\x05R\x0bunreadCount"B\n\x1cMarkNotificationsReadRequest\x12\x10\n\x03ids\x18\x01 \x03(\tR\x03ids\x12\x10\n\x03\x61ll\x18\x02 \x01(\x08R\x03\x61ll"B\n\x1dMarkNotificationsReadResponse\x12!\n\x0cunread_count\x18\x01 \x01(\x05R\x0bunreadCount2\xdd\x01\n\x13NotificationService\x12\\\n\x11ListNotifications\x12".aegis.v2.ListNotificationsRequest\x1a#.aegis.v2.ListNotificationsResponse\x12h\n\x15MarkNotificationsRead\x12&.aegis.v2.MarkNotificationsReadRequest\x1a\'.aegis.v2.MarkNotificationsReadResponseBPZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2b\x06proto3'
+)
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
-_builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'aegis.v2.notification_pb2', _globals)
+_builder.BuildTopDescriptorsAndMessages(
+    DESCRIPTOR, "aegis.v2.notification_pb2", _globals
+)
 if not _descriptor._USE_C_DESCRIPTORS:
-  _globals['DESCRIPTOR']._loaded_options = None
-  _globals['DESCRIPTOR']._serialized_options = b'ZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2'
-  _globals['_LISTNOTIFICATIONSREQUEST']._serialized_start=74
-  _globals['_LISTNOTIFICATIONSREQUEST']._serialized_end=146
-  _globals['_NOTIFICATION']._serialized_start=149
-  _globals['_NOTIFICATION']._serialized_end=383
-  _globals['_LISTNOTIFICATIONSRESPONSE']._serialized_start=385
-  _globals['_LISTNOTIFICATIONSRESPONSE']._serialized_end=509
-  _globals['_MARKNOTIFICATIONSREADREQUEST']._serialized_start=511
-  _globals['_MARKNOTIFICATIONSREADREQUEST']._serialized_end=577
-  _globals['_MARKNOTIFICATIONSREADRESPONSE']._serialized_start=579
-  _globals['_MARKNOTIFICATIONSREADRESPONSE']._serialized_end=645
-  _globals['_NOTIFICATIONSERVICE']._serialized_start=648
-  _globals['_NOTIFICATIONSERVICE']._serialized_end=869
+    _globals["DESCRIPTOR"]._loaded_options = None
+    _globals[
+        "DESCRIPTOR"
+    ]._serialized_options = b"ZNgithub.com/Aegis-AI-Organizations/aegis-ai-api-gateway/internal/agrpc/aegis/v2"
+    _globals["_LISTNOTIFICATIONSREQUEST"]._serialized_start = 74
+    _globals["_LISTNOTIFICATIONSREQUEST"]._serialized_end = 146
+    _globals["_NOTIFICATION"]._serialized_start = 149
+    _globals["_NOTIFICATION"]._serialized_end = 383
+    _globals["_LISTNOTIFICATIONSRESPONSE"]._serialized_start = 385
+    _globals["_LISTNOTIFICATIONSRESPONSE"]._serialized_end = 509
+    _globals["_MARKNOTIFICATIONSREADREQUEST"]._serialized_start = 511
+    _globals["_MARKNOTIFICATIONSREADREQUEST"]._serialized_end = 577
+    _globals["_MARKNOTIFICATIONSREADRESPONSE"]._serialized_start = 579
+    _globals["_MARKNOTIFICATIONSREADRESPONSE"]._serialized_end = 645
+    _globals["_NOTIFICATIONSERVICE"]._serialized_start = 648
+    _globals["_NOTIFICATIONSERVICE"]._serialized_end = 869
 # @@protoc_insertion_point(module_scope)

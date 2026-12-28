@@ -7,6 +7,20 @@ from datetime import datetime, timedelta, timezone
 from grpc_services.agent import AgentService
 from grpc_services.utils import verified_identity
 import aegis.v2.agent_pb2 as agent_pb2
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from models import (
+    Agent,
+    Base,
+    Notification,
+    User,
+    UserRole,
+    Workspace,
+    WorkspaceMembership,
+)
+from services.agent_watcher import AgentWatcher
 
 VALID_AGENT_TOKEN = "ag_0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg"
 
@@ -307,20 +321,6 @@ async def test_agent_status_summary_counts_active_and_inactive(agent_service):
 
 
 # --- agent connected / disconnected notifications ---------------------------
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-
-from models import (
-    Agent,
-    Base,
-    Notification,
-    User,
-    UserRole,
-    Workspace,
-    WorkspaceMembership,
-)
-from services.agent_watcher import AgentWatcher
 
 
 @pytest.fixture

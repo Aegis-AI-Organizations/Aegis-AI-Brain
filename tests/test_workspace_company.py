@@ -797,3 +797,43 @@ async def test_removal_notifies_member_and_hides_workspace_rows(workspace_db):
             )
         ).all()
         assert [n.type for n in visible] == ["removed_from_workspace"]
+
+
+@pytest.mark.asyncio
+async def test_reinvite_pending_refreshes_without_second_notification(workspace_db):
+    from models.notification import Notification
+
+    owner_id, _, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    first = await _invite(service, owner_id, workspace_id, "guest@example.com")
+    second = await _invite(service, owner_id, workspace_id, "Guest@Example.com")
+    assert first.invitation_token != second.invitation_token
+    with workspace_db() as db:
+        invitation = db.scalars(select(WorkspaceInvitation)).one()
+        assert invitation.token_hash == hash_token(second.invitation_token)
+        assert len(db.scalars(select(Notification)).all()) == 1
+
+
+@pytest.mark.asyncio
+async def test_reinvite_after_decline_creates_new_invitation(workspace_db):
+    owner_id, _, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    await _invite(service, owner_id, workspace_id, "guest@example.com")
+    with workspace_db() as db:
+        inv = db.scalars(select(WorkspaceInvitation)).one()
+        inv.declined_at = datetime.now(timezone.utc)
+        db.commit()
+    await _invite(service, owner_id, workspace_id, "guest@example.com")
+    with workspace_db() as db:
+        assert len(db.scalars(select(WorkspaceInvitation)).all()) == 2
+
+
+@pytest.mark.asyncio
+async def test_invite_email_failure_still_returns_token(workspace_db):
+    owner_id, _, workspace_id = _seed_shared_workspace(workspace_db)
+    service = _service(workspace_db)
+    service.email_service.send_email.side_effect = RuntimeError("smtp down")
+    res = await _invite(service, owner_id, workspace_id, "guest@example.com")
+    assert res.invitation_token
+    with workspace_db() as db:
+        assert len(db.scalars(select(WorkspaceInvitation)).all()) == 1

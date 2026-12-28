@@ -247,27 +247,52 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                     return None, None, None, grpc.StatusCode.ALREADY_EXISTS
                 token = generate_opaque_token("aegis_ws_")
                 inviter = db.get(User, uuid.UUID(identity["user_id"]))
-                invitation = WorkspaceInvitation(
-                    workspace_id=company.id,
-                    email=email,
-                    role=UserRole(request.role),
-                    token_hash=hash_token(token),
-                    expires_at=datetime.now(timezone.utc)
-                    + timedelta(hours=ONBOARDING_INVITATION_TTL_HOURS),
-                    invited_by=uuid.UUID(identity["user_id"]),
+                expires_at = datetime.now(timezone.utc) + timedelta(
+                    hours=ONBOARDING_INVITATION_TTL_HOURS
                 )
-                db.add(invitation)
-                db.flush()
-                if user:
-                    notify_users(
-                        db,
-                        [user.id],
-                        "invitation_received",
-                        invitation_received_payload(
-                            invitation, company.name, inviter.email
-                        ),
-                        company.id,
+                # The workspace row is locked above, so concurrent invites
+                # for the same email serialize here.
+                pending = [
+                    inv
+                    for inv in db.query(WorkspaceInvitation)
+                    .filter(
+                        WorkspaceInvitation.workspace_id == company.id,
+                        WorkspaceInvitation.email == email,
+                        WorkspaceInvitation.consumed_at.is_(None),
+                        WorkspaceInvitation.declined_at.is_(None),
                     )
+                    .with_for_update()
+                    .all()
+                    if invitation_state(inv) == "pending"
+                ]
+                if pending:
+                    # Refresh the existing invitation; no second row, no re-notify.
+                    invitation = pending[0]
+                    invitation.token_hash = hash_token(token)
+                    invitation.role = UserRole(request.role)
+                    invitation.expires_at = expires_at
+                    invitation.invited_by = uuid.UUID(identity["user_id"])
+                else:
+                    invitation = WorkspaceInvitation(
+                        workspace_id=company.id,
+                        email=email,
+                        role=UserRole(request.role),
+                        token_hash=hash_token(token),
+                        expires_at=expires_at,
+                        invited_by=uuid.UUID(identity["user_id"]),
+                    )
+                    db.add(invitation)
+                    db.flush()
+                    if user:
+                        notify_users(
+                            db,
+                            [user.id],
+                            "invitation_received",
+                            invitation_received_payload(
+                                invitation, company.name, inviter.email
+                            ),
+                            company.id,
+                        )
                 db.commit()
                 return token, company.name, inviter.email, None
 
@@ -286,9 +311,9 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 email_service=self.email_service,
             )
         except Exception:
-            logger.exception("Failed to send workspace invitation")
-            context.set_code(grpc.StatusCode.INTERNAL)
-            return company_pb2.InviteWorkspaceMemberResponse()
+            # The invitation is already committed (and visible in the bell);
+            # report success so the owner can still share the token.
+            logger.exception("Failed to send workspace invitation email")
         return company_pb2.InviteWorkspaceMemberResponse(invitation_token=token)
 
     def _accept(self, db, invitation, user, identity, *, idempotent=False):
@@ -299,7 +324,7 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             .with_for_update()
             .first()
         )
-        db.refresh(invitation)
+        db.refresh(invitation, with_for_update=True)
         existing = db.get(WorkspaceMembership, (user.id, company.id))
         if idempotent and invitation.consumed_at and existing:
             existing.workspace = company
@@ -445,10 +470,7 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 )
                 if error:
                     return error
-                db.query(WorkspaceInvitation).filter(
-                    WorkspaceInvitation.id == invitation.id
-                ).with_for_update().first()
-                db.refresh(invitation)
+                db.refresh(invitation, with_for_update=True)
                 state = invitation_state(invitation)
                 if state == "accepted":
                     return grpc.StatusCode.FAILED_PRECONDITION

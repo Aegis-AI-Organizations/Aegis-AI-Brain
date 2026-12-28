@@ -307,9 +307,7 @@ async def test_verify_totp_login_with_correct_code_returns_final_tokens(
     token = _mfa_token(user)
 
     response = await auth_service.VerifyTotpLogin(
-        auth_pb2.VerifyTotpLoginRequest(
-            mfa_token=token, code=pyotp.TOTP(secret).now()
-        ),
+        auth_pb2.VerifyTotpLoginRequest(mfa_token=token, code=pyotp.TOTP(secret).now()),
         MagicMock(),
     )
 
@@ -399,9 +397,7 @@ async def test_verify_totp_login_rejects_malformed_mfa_token(auth_service, mock_
 @pytest.mark.asyncio
 async def test_verify_totp_login_rejects_expired_mfa_token(auth_service, mock_db):
     user, _secret = _user_with_totp()
-    token = _mfa_token(
-        user, exp=datetime.now(timezone.utc) - timedelta(minutes=1)
-    )
+    token = _mfa_token(user, exp=datetime.now(timezone.utc) - timedelta(minutes=1))
     context = MagicMock()
 
     response = await auth_service.VerifyTotpLogin(
@@ -429,9 +425,7 @@ async def test_verify_totp_login_rejects_wrong_typ_token(auth_service, mock_db):
 
 
 @pytest.mark.asyncio
-async def test_verify_totp_login_succeeds_when_redis_unreachable(
-    auth_service, mock_db
-):
+async def test_verify_totp_login_succeeds_when_redis_unreachable(auth_service, mock_db):
     user, secret = _user_with_totp()
     mock_db.query.return_value.filter.return_value.first.return_value = user
     _give_membership(mock_db, user)

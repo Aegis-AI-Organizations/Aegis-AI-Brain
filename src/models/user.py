@@ -87,9 +87,7 @@ class User(Base):
     totp_enabled_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    totp_last_used_step: Mapped[Optional[int]] = mapped_column(
-        Integer, nullable=True
-    )
+    totp_last_used_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     workspace: Mapped[Optional[Workspace]] = relationship(
         "Workspace", foreign_keys=[workspace_id], back_populates="members"

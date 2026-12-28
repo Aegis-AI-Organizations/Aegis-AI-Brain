@@ -1333,9 +1333,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 try:
                     register_totp_failure(jti)
                 except Exception:
-                    logger.warning(
-                        "Failed to register TOTP failure for jti %s", jti
-                    )
+                    logger.warning("Failed to register TOTP failure for jti %s", jti)
                 try:
                     db.add(
                         AuditLog(

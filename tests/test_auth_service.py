@@ -236,9 +236,7 @@ async def test_login_with_totp_enabled_returns_challenge_not_tokens(
 
 
 @pytest.mark.asyncio
-async def test_login_with_totp_enabled_does_not_create_a_session(
-    auth_service, mock_db
-):
+async def test_login_with_totp_enabled_does_not_create_a_session(auth_service, mock_db):
     user = _login_user_with_totp()
     mock_db.query.return_value.filter.return_value.first.return_value = user
     context = MagicMock()
@@ -1692,18 +1690,14 @@ async def test_get_me_reports_totp_enabled_state(auth_service, mock_db):
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = _identity(enabled_user.id)
-        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = (
-            enabled_user
-        )
+        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = enabled_user
         mock_db.get.return_value = enabled_user.workspace
         enabled_response = await auth_service.GetMe(
             auth_pb2.GetMeRequest(), MagicMock()
         )
 
         mock_get_id.return_value = _identity(disabled_user.id)
-        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = (
-            disabled_user
-        )
+        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = disabled_user
         mock_db.get.return_value = disabled_user.workspace
         disabled_response = await auth_service.GetMe(
             auth_pb2.GetMeRequest(), MagicMock()

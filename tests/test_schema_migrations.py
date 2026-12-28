@@ -64,4 +64,3 @@ def test_user_totp_migration_adds_columns():
     assert '"totp_secret_encrypted", sa.LargeBinary(), nullable=True' in migration
     assert '"totp_enabled_at", sa.DateTime(timezone=True), nullable=True' in migration
     assert '"totp_last_used_step", sa.Integer(), nullable=True' in migration
-

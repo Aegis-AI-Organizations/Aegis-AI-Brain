@@ -145,13 +145,17 @@ def notify_workspace_members(
     payload: dict,
     roles: set[str] | None = None,
     exclude_user_id: UUID | None = None,
+    dedupe_by_scan: bool = False,
 ) -> int:
     """Raw-SQL fan-out (psycopg cursor) to workspace members; returns the row count.
 
-    ``roles=None`` targets every member. The caller commits.
+    ``roles=None`` targets every member. With ``dedupe_by_scan`` a member who
+    already has a notification of this type for ``payload["scan_id"]`` is
+    skipped (idempotent on Temporal retries). The caller commits.
     """
     role_list = sorted(roles) if roles is not None else None
     exclude = str(exclude_user_id) if exclude_user_id is not None else None
+    scan_id = payload.get("scan_id") if dedupe_by_scan else None
     cur.execute(
         """
         INSERT INTO notifications (id, user_id, workspace_id, type, payload)
@@ -160,6 +164,12 @@ def notify_workspace_members(
         WHERE m.workspace_id = %s
           AND (%s::text[] IS NULL OR m.role::text = ANY(%s::text[]))
           AND (%s::uuid IS NULL OR m.user_id <> %s::uuid)
+          AND (%s::text IS NULL OR NOT EXISTS (
+                SELECT 1 FROM notifications n
+                WHERE n.workspace_id = m.workspace_id
+                  AND n.user_id = m.user_id
+                  AND n.type = %s
+                  AND n.payload->>'scan_id' = %s::text))
         """,
         (
             type,
@@ -169,6 +179,9 @@ def notify_workspace_members(
             role_list,
             exclude,
             exclude,
+            scan_id,
+            type,
+            scan_id,
         ),
     )
     return cur.rowcount

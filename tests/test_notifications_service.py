@@ -280,3 +280,17 @@ def test_notify_workspace_members_runs_insert_select():
     sql, params = cur.execute.call_args.args
     assert "INSERT INTO notifications" in sql and "workspace_memberships" in sql
     assert json.dumps({"x": 1}) in params and ["owner"] in params
+
+
+def test_notify_workspace_members_dedupe_by_scan_adds_not_exists():
+    cur = MagicMock()
+    cur.rowcount = 0
+    w = uuid.uuid4()
+    notify_workspace_members(
+        cur, w, "report_ready", {"scan_id": "s1"}, dedupe_by_scan=True
+    )
+    sql, params = cur.execute.call_args.args
+    assert "NOT EXISTS" in sql
+    assert params.count("s1") == 2
+    notify_workspace_members(cur, w, "report_ready", {"scan_id": "s1"})
+    assert cur.execute.call_args.args[1].count("s1") == 0

@@ -13,7 +13,12 @@ NOTIFY_STATUS_TYPES = {"COMPLETED": "scan_completed", "FAILED": "scan_failed"}
 
 
 def _notify_scan_members(
-    cur, scan_id: str, type: str, extra: dict | None = None, scan_row=None
+    cur,
+    scan_id: str,
+    type: str,
+    extra: dict | None = None,
+    scan_row=None,
+    dedupe: bool = False,
 ) -> None:
     """Fan a notification out to the scan's workspace members, never raising.
 
@@ -37,7 +42,9 @@ def _notify_scan_members(
             if type in NOTIFY_STATUS_TYPES.values():
                 payload["target"] = target or ""
             payload.update(extra or {})
-            notify_workspace_members(cur, workspace_id, type, payload)
+            notify_workspace_members(
+                cur, workspace_id, type, payload, dedupe_by_scan=dedupe
+            )
             cur.execute("RELEASE SAVEPOINT notif")
         except Exception:
             cur.execute("ROLLBACK TO SAVEPOINT notif")
@@ -244,7 +251,11 @@ def _execute_save_vulnerabilities(scan_id: str, vulnerabilities: list) -> int:
         )
         if critical_count:
             _notify_scan_members(
-                cur, scan_id, "critical_vulnerability", {"count": critical_count}
+                cur,
+                scan_id,
+                "critical_vulnerability",
+                {"count": critical_count},
+                dedupe=True,
             )
 
         conn.commit()
@@ -303,7 +314,7 @@ def _execute_generate_and_store_pdf_report(
         if cur.rowcount == 0:
             raise Exception(f"Scan ID {scan_id} not found to store PDF report")
 
-        _notify_scan_members(cur, scan_id, "report_ready")
+        _notify_scan_members(cur, scan_id, "report_ready", dedupe=True)
 
         conn.commit()
         cur.close()

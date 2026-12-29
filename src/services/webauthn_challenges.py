@@ -20,10 +20,17 @@ def _key(challenge_id: str) -> str:
     return f"webauthn-challenge:{challenge_id}"
 
 
-def store(purpose: str, data: dict, ttl: int = CHALLENGE_TTL_SECONDS) -> str:
+def store(
+    purpose: str,
+    data: dict,
+    ttl: int = CHALLENGE_TTL_SECONDS,
+    challenge_id: str | None = None,
+) -> str:
+    """Store a challenge. `challenge_id` lets a caller bind it to a known key
+    (for example one pending registration per user); default is random."""
     if purpose not in PURPOSES:
         raise ValueError("unknown challenge purpose")
-    challenge_id = uuid.uuid4().hex
+    challenge_id = challenge_id or uuid.uuid4().hex
     try:
         totp_rate_limit._redis_client().set(
             _key(challenge_id), json.dumps({"purpose": purpose, "data": data}), ex=ttl

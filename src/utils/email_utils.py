@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from html import escape
 from urllib.parse import urlencode
 
@@ -474,6 +475,58 @@ def send_workspace_invitation_email(
     """Send the workspace invitation mail. Delivery errors propagate to the caller."""
     subject, html_body, text_body = render_workspace_invitation_email(
         workspace_name=workspace_name, inviter_email=inviter_email, url=url
+    )
+    service = email_service or create_email_service()
+    service.send_email(to, subject, html_body, text_body)
+    return True
+
+
+def render_security_reset_email(
+    *,
+    user_name: str,
+    workspace_name: str,
+    reset_at: datetime,
+) -> tuple[str, str, str]:
+    if reset_at.tzinfo is None:
+        reset_at = reset_at.replace(tzinfo=timezone.utc)
+    when = reset_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    text_body, html_body = _build_email_parts(
+        recipient_name=user_name,
+        company_name=workspace_name,
+        action_url=f"{FRONTEND_BASE_URL.rstrip('/')}/login",
+        action_label="Me connecter",
+        eyebrow="Sécurité du compte",
+        headline="Votre sécurité a été réinitialisée",
+        subheadline=(
+            f"Un propriétaire de l'espace de travail {workspace_name} a "
+            f"réinitialisé la sécurité de votre compte (2FA, passkeys, codes "
+            f"de récupération) le {when}."
+        ),
+        intro_sentence="Vous avez été déconnecté de tous vos appareils.",
+        body_sentence=(
+            "Reconnectez-vous avec votre mot de passe, puis configurez à "
+            "nouveau votre authentification à deux facteurs."
+        ),
+        security_note=(
+            "Si vous ne reconnaissez pas cette action, changez votre mot de "
+            "passe et contactez le support."
+        ),
+        preheader=f"La sécurité de votre compte Aegis AI a été réinitialisée dans {workspace_name}.",
+    )
+    return "Votre sécurité Aegis AI a été réinitialisée", html_body, text_body
+
+
+def send_security_reset_email(
+    *,
+    to: str,
+    user_name: str,
+    workspace_name: str,
+    reset_at: datetime,
+    email_service: EmailService | None = None,
+) -> bool:
+    """Notify a member their security was reset. Delivery errors propagate."""
+    subject, html_body, text_body = render_security_reset_email(
+        user_name=user_name, workspace_name=workspace_name, reset_at=reset_at
     )
     service = email_service or create_email_service()
     service.send_email(to, subject, html_body, text_body)

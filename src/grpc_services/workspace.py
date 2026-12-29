@@ -207,11 +207,16 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
         return company_pb2.SetWorkspaceVisibilityResponse(workspace=summary)
 
     @staticmethod
-    def _workspace_member(membership):
+    def _workspace_member(membership, workspace):
         return company_pb2.WorkspaceMember(
             user_id=str(membership.user_id),
             email=membership.user.email,
             role=membership.role.value,
+            # Only managed members (home workspace here) can be reset by the owner.
+            security_resettable=(
+                membership.user_id != workspace.owner_id
+                and membership.user.workspace_id == workspace.id
+            ),
         )
 
     @with_identity(verified_only=True)
@@ -506,8 +511,9 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                     WorkspaceMembership, (uuid.UUID(identity["user_id"]), workspace_id)
                 ):
                     return None
+                workspace = db.get(Workspace, workspace_id)
                 return [
-                    self._workspace_member(member)
+                    self._workspace_member(member, workspace)
                     for member in db.query(WorkspaceMembership)
                     .options(joinedload(WorkspaceMembership.user))
                     .filter(WorkspaceMembership.workspace_id == workspace_id)
@@ -560,7 +566,7 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                         {"workspace_name": company.name, "role": request.role},
                         company.id,
                     )
-                result = self._workspace_member(member)
+                result = self._workspace_member(member, company)
                 db.commit()
                 return result, None
 

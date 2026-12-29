@@ -33,6 +33,13 @@ class _FakeRedis:
     def expire(self, key, seconds):
         return True
 
+    def set(self, key, value, ex=None):
+        self.data[key] = value
+        return True
+
+    def getdel(self, key):
+        return self.data.pop(key, None)
+
 
 @pytest.fixture(autouse=True)
 def _fake_redis():

@@ -64,6 +64,12 @@ SQLALCHEMY_ECHO = os.getenv("SQLALCHEMY_ECHO", "False").lower() == "true"
 JWT_SECRET = os.getenv("JWT_SECRET")
 TOTP_ENCRYPTION_KEY = os.getenv("TOTP_ENCRYPTION_KEY")
 
+# WebAuthn (passkeys). RP ID and origins are tied to the public domain.
+WEBAUTHN_RP_ID = os.getenv("WEBAUTHN_RP_ID")
+WEBAUTHN_RP_NAME = os.getenv("WEBAUTHN_RP_NAME", "Aegis AI")
+_WEBAUTHN_ORIGINS_ENV = os.getenv("WEBAUTHN_ORIGINS", "")
+WEBAUTHN_ORIGINS = [o.strip() for o in _WEBAUTHN_ORIGINS_ENV.split(",") if o.strip()]
+
 # MinIO Configuration
 MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "minio:9000")
 MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "minioadmin")
@@ -134,4 +140,23 @@ if not TOTP_ENCRYPTION_KEY:
     else:
         raise RuntimeError(
             "TOTP_ENCRYPTION_KEY must be set in production environments."
+        )
+
+# In production, the WebAuthn relying party must be configured explicitly: a wrong
+# default would silently break every passkey after a domain change.
+if not WEBAUTHN_RP_ID or not WEBAUTHN_ORIGINS:
+    _ENV = os.getenv("ENV", "").lower()
+    _DEBUG = os.getenv("DEBUG", "").lower() == "true"
+    _CI = os.getenv("CI", "").lower() == "true"
+    _TESTING = "pytest" in os.getenv("PYTEST_CURRENT_TEST", "") or _CI
+
+    if _ENV == "dev" or _DEBUG or _TESTING:
+        WEBAUTHN_RP_ID = WEBAUTHN_RP_ID or "localhost"
+        WEBAUTHN_ORIGINS = WEBAUTHN_ORIGINS or [
+            "http://localhost:3000",
+            "http://localhost",
+        ]
+    else:
+        raise RuntimeError(
+            "WEBAUTHN_RP_ID and WEBAUTHN_ORIGINS must be set in production environments."
         )

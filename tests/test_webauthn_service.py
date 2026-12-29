@@ -161,9 +161,15 @@ def test_challenge_store_and_consume_once():
 
 
 def test_challenge_wrong_purpose_is_rejected_and_burned():
+    cid = webauthn_challenges.store("login", {"c": "x"})
+    assert webauthn_challenges.consume(cid, "mfa") is None
+    assert webauthn_challenges.consume(cid, "login") is None  # burned
+
+
+def test_register_challenge_is_in_its_own_namespace():
     cid = webauthn_challenges.store("register", {"c": "x"})
     assert webauthn_challenges.consume(cid, "login") is None
-    assert webauthn_challenges.consume(cid, "register") is None
+    assert webauthn_challenges.consume(cid, "register") == {"c": "x"}
 
 
 def test_challenge_unknown_id_returns_none():
@@ -186,7 +192,7 @@ def test_challenge_redis_failure_is_fail_closed():
         with pytest.raises(ChallengeStoreUnavailable):
             webauthn_challenges.store("login", {})
         with pytest.raises(ChallengeStoreUnavailable):
-            webauthn_challenges.consume("abc", "login")
+            webauthn_challenges.consume("0" * 32, "login")
 
 
 # ---- webauthn wrapper ------------------------------------------------------

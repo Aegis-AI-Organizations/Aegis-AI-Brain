@@ -64,7 +64,9 @@ def _transports_from_json(credential_json: str) -> str | None:
         raw = json.loads(credential_json)["response"].get("transports") or []
     except Exception:
         return None
-    kept = [t for t in raw if isinstance(t, str) and t in _KNOWN_TRANSPORTS]
+    kept = list(
+        dict.fromkeys(t for t in raw if isinstance(t, str) and t in _KNOWN_TRANSPORTS)
+    )
     return ",".join(kept) or None
 
 

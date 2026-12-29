@@ -171,7 +171,7 @@ async def test_start_returns_options_and_stores_challenge(service, _fake_redis):
     options = json.loads(resp.options_json)
     assert options["challenge"]
     assert _status(ctx) is None
-    assert any(k.startswith("webauthn-challenge:") for k in _fake_redis.data)
+    assert any(k.startswith("webauthn-challenge-reg:") for k in _fake_redis.data)
 
 
 @pytest.mark.asyncio
@@ -362,12 +362,133 @@ async def test_finish_redis_down_is_unavailable(service):
 
 
 @pytest.mark.asyncio
-async def test_finish_blank_name_gets_default_and_long_name_truncated(service):
+async def test_finish_blank_name_gets_default(service):
     user, _ = _make_user(service)
     resp, _, _ = await _register(service, user, name="   ")
     assert resp.passkey.name
-    resp2, _, _ = await _register(service, user, name="x" * 300)
-    assert len(resp2.passkey.name) == 100
+
+
+@pytest.mark.asyncio
+async def test_finish_overlong_name_is_rejected_not_500(service):
+    user, _ = _make_user(service)
+    resp, ctx, _ = await _register(service, user, name="x" * 101)
+    assert _status(ctx) == grpc.StatusCode.INVALID_ARGUMENT
+    assert not resp.HasField("passkey")
+
+
+@pytest.mark.asyncio
+async def test_finish_strips_nul_from_name(service):
+    user, _ = _make_user(service)
+    resp, ctx, _ = await _register(service, user, name="my\x00key")
+    assert _status(ctx) is None
+    assert resp.passkey.name == "mykey"
+
+
+@pytest.mark.asyncio
+async def test_finish_deduplicates_transports(service):
+    user, _ = _make_user(service)
+    authn = SoftwareAuthenticator()
+    start, _ = await _start(service, user)
+    raw = json.loads(authn.register(_challenge_of(start.options_json)))
+    raw["response"]["transports"] = ["usb"] * 60 + ["nfc"] * 60
+    resp, ctx = await _call(
+        service,
+        user,
+        "FinishPasskeyRegistration",
+        auth_pb2.FinishPasskeyRegistrationRequest(
+            credential_json=json.dumps(raw), name="k"
+        ),
+    )
+    assert _status(ctx) is None
+    with service.session_factory() as db:
+        assert db.query(WebauthnCredential).one().transports == "usb,nfc"
+
+
+@pytest.mark.asyncio
+async def test_finish_overlong_credential_id_is_rejected_not_500(service):
+    from services.webauthn_service import VerifiedRegistration
+
+    user, _ = _make_user(service)
+    start, _ = await _start(service, user)
+    fake = VerifiedRegistration(b"\x01" * 2000, b"pk", 0, None)
+    with patch("services.webauthn_service.verify_registration", return_value=fake):
+        resp, ctx = await _call(
+            service,
+            user,
+            "FinishPasskeyRegistration",
+            auth_pb2.FinishPasskeyRegistrationRequest(credential_json="{}", name="k"),
+        )
+    assert _status(ctx) == grpc.StatusCode.INVALID_ARGUMENT
+    with service.session_factory() as db:
+        assert db.query(WebauthnCredential).count() == 0
+
+
+@pytest.mark.asyncio
+async def test_registration_db_error_does_not_log_credential_or_key(service, caplog):
+    from sqlalchemy.exc import DataError
+
+    user, _ = _make_user(service)
+    start, _ = await _start(service, user)
+    authn = SoftwareAuthenticator()
+    cred_json = authn.register(_challenge_of(start.options_json))
+    cred_id = json.loads(cred_json)["id"]
+    leak = DataError(
+        "INSERT INTO webauthn_credentials", {"credential_id": cred_id}, Exception("x")
+    )
+    with (
+        patch("services.recovery_codes.ever_generated", side_effect=leak),
+        caplog.at_level("DEBUG"),
+    ):
+        resp, ctx = await _call(
+            service,
+            user,
+            "FinishPasskeyRegistration",
+            auth_pb2.FinishPasskeyRegistrationRequest(
+                credential_json=cred_json, name="k"
+            ),
+        )
+    assert _status(ctx) == grpc.StatusCode.INTERNAL
+    assert cred_id not in caplog.text
+    assert "INSERT INTO" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_delete_db_error_does_not_log_parameters(service, caplog):
+    from sqlalchemy.exc import DataError
+
+    user, _ = _make_user(service)
+    cid = _add_credential(service, user)
+    leak = DataError("DELETE ...", {"credential_id": "SECRET-CRED-ID"}, Exception("x"))
+    with (
+        patch.object(AuthService, "_passkey_count", side_effect=leak),
+        caplog.at_level("DEBUG"),
+    ):
+        await _delete(service, user, cid)
+    assert "SECRET-CRED-ID" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flow", ["delete", "disable", "register"])
+async def test_recovery_code_decisions_lock_the_user_row(service, flow):
+    from sqlalchemy.orm import Query
+
+    user, secret = _make_user(service, totp=(flow == "disable"))
+    cid = _add_credential(service, user) if flow == "delete" else None
+    original = Query.with_for_update
+    calls = []
+
+    def spy(self, *a, **kw):
+        calls.append(self.column_descriptions[0]["entity"])
+        return original(self, *a, **kw)
+
+    with patch.object(Query, "with_for_update", spy):
+        if flow == "delete":
+            await _delete(service, user, cid)
+        elif flow == "disable":
+            await _disable(service, user, secret)
+        else:
+            await _register(service, user)
+    assert User in calls
 
 
 # ---- ListPasskeys ----------------------------------------------------------

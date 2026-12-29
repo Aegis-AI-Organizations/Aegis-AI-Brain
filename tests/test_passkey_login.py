@@ -570,3 +570,46 @@ async def test_failures_do_not_log_secrets(service, caplog):
     text = caplog.text
     raw = json.loads(start.options_json)["challenge"]
     assert raw not in text and json.loads(cred)["id"] not in text
+
+
+# ---- M1: challenge id hardening ---------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_registration_challenge_unreachable_through_public_login(
+    service, _fake_redis
+):
+    user, _ = _make_user(service)
+    start, _ = await _start_registration(service, user)
+    pending = [k for k in _fake_redis.data]
+    assert pending
+    reg_id = f"reg-{user.id.hex}"
+    for cid in (reg_id, f"webauthn-challenge:{reg_id}", user.id.hex):
+        resp, ctx = await _finish(service, cid, "{}")
+        _assert_generic_failure(resp, ctx)
+    assert sorted(_fake_redis.data) == sorted(pending)  # nothing burned
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad", ["", "x" * 5000, "../etc", "A" * 32, "g" * 32, "0" * 31, "0" * 33]
+)
+async def test_malformed_challenge_id_never_reaches_redis(service, bad):
+    with patch("services.totp_rate_limit._redis_client") as client:
+        resp, ctx = await _finish(service, bad, "{}")
+    client.assert_not_called()
+    _assert_generic_failure(resp, ctx)
+
+
+async def _start_registration(service, user):
+    ctx = MagicMock()
+    with patch("grpc_services.utils.get_identity") as g:
+        g.return_value = {
+            "user_id": str(user.id),
+            "workspace_id": str(uuid.uuid4()),
+            "role": "owner",
+        }
+        resp = await service.StartPasskeyRegistration(
+            auth_pb2.StartPasskeyRegistrationRequest(password="pw"), ctx
+        )
+    return resp, ctx

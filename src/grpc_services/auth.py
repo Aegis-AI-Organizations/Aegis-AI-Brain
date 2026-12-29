@@ -60,6 +60,8 @@ logger = logging.getLogger(__name__)
 REFRESH_TOKEN_TTL = timedelta(days=7)
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
+PASSKEY_NAME_MAX_LEN = 100  # WebauthnCredential.name is String(100)
+CREDENTIAL_ID_MAX_LEN = 512  # WebauthnCredential.credential_id is String(512)
 
 
 def _is_totp_code_format(value: str) -> bool:
@@ -1284,7 +1286,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         workspace_id: str | None = None,
     ) -> AuthErrorCode:
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
+            user = (
+                db.query(User)
+                .filter(User.id == uuid.UUID(user_id))
+                .with_for_update()
+                .first()
+            )
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND
             if user.totp_secret_encrypted is None:
@@ -1495,8 +1502,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 identity["user_id"],
                 request.password,
             )
-        except Exception:
-            logger.exception("Unexpected error in StartPasskeyRegistration RPC")
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in StartPasskeyRegistration RPC: %s",
+                type(exc).__name__,
+            )
             code, options_json = AuthErrorCode.DB_ERROR, ""
         if code == AuthErrorCode.USER_NOT_FOUND:
             context.set_code(grpc.StatusCode.NOT_FOUND)
@@ -1522,6 +1532,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         workspace_id: str | None,
     ):
         """Returns (code, passkey_info | None, recovery_codes)."""
+        clean_name = (name or "").replace("\x00", "").strip() or "Passkey"
+        if len(clean_name) > PASSKEY_NAME_MAX_LEN:
+            return AuthErrorCode.INVALID_INPUT, None, []
         try:
             data = webauthn_challenges.consume(
                 self._registration_challenge_id(user_id), "register"
@@ -1536,17 +1549,24 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         except Exception:
             return AuthErrorCode.INVALID_INPUT, None, []
 
-        clean_name = (name or "").strip()[:100] or "Passkey"
+        credential_id_str = webauthn_service.credential_id_to_str(
+            verified.credential_id
+        )
+        if len(credential_id_str) > CREDENTIAL_ID_MAX_LEN:
+            return AuthErrorCode.INVALID_INPUT, None, []
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
+            user = (
+                db.query(User)
+                .filter(User.id == uuid.UUID(user_id))
+                .with_for_update()
+                .first()
+            )
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND, None, []
             try:
                 cred = WebauthnCredential(
                     user_id=user.id,
-                    credential_id=webauthn_service.credential_id_to_str(
-                        verified.credential_id
-                    ),
+                    credential_id=credential_id_str,
                     public_key=verified.public_key,
                     sign_count=verified.sign_count,
                     transports=verified.transports,
@@ -1571,9 +1591,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             except IntegrityError:
                 db.rollback()
                 return AuthErrorCode.ALREADY_EXISTS, None, []
-            except Exception:
+            except Exception as exc:
                 db.rollback()
-                logger.exception("Failed to store passkey")
+                logger.error("Failed to store passkey: %s", type(exc).__name__)
                 return AuthErrorCode.DB_ERROR, None, []
 
     @with_identity(verified_only=True)
@@ -1588,8 +1608,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 request.name,
                 identity.get("workspace_id"),
             )
-        except Exception:
-            logger.exception("Unexpected error in FinishPasskeyRegistration RPC")
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in FinishPasskeyRegistration RPC: %s",
+                type(exc).__name__,
+            )
             code, info, codes = AuthErrorCode.DB_ERROR, None, []
         if code == AuthErrorCode.USER_NOT_FOUND:
             context.set_code(grpc.StatusCode.NOT_FOUND)
@@ -1630,8 +1653,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             infos = await asyncio.to_thread(
                 self._list_passkeys_db_sync, identity["user_id"]
             )
-        except Exception:
-            logger.exception("Unexpected error in ListPasskeys RPC")
+        except Exception as exc:
+            logger.error("Unexpected error in ListPasskeys RPC: %s", type(exc).__name__)
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details("Internal service error")
             return auth_pb2.ListPasskeysResponse()
@@ -1645,7 +1668,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         workspace_id: str | None,
     ) -> AuthErrorCode:
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
+            # Row lock: serialises concurrent factor removals so the recovery
+            # code decision below sees the other transaction's result.
+            user = (
+                db.query(User)
+                .filter(User.id == uuid.UUID(user_id))
+                .with_for_update()
+                .first()
+            )
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND
             if not verify_password(password, user.password_hash):
@@ -1686,9 +1716,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
                 db.commit()
                 return AuthErrorCode.SUCCESS
-            except Exception:
+            except Exception as exc:
                 db.rollback()
-                logger.exception("Failed to delete passkey")
+                logger.error("Failed to delete passkey: %s", type(exc).__name__)
                 return AuthErrorCode.DB_ERROR
 
     @with_identity(verified_only=True)
@@ -1703,8 +1733,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 request.password,
                 identity.get("workspace_id"),
             )
-        except Exception:
-            logger.exception("Unexpected error in DeletePasskey RPC")
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in DeletePasskey RPC: %s", type(exc).__name__
+            )
             code = AuthErrorCode.DB_ERROR
         if code == AuthErrorCode.USER_NOT_FOUND:
             context.set_code(grpc.StatusCode.NOT_FOUND)
@@ -1801,8 +1833,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             result, code = await asyncio.to_thread(
                 self._start_passkey_login_sync, request, ip_address
             )
-        except Exception:
-            logger.exception("Unexpected error in StartPasskeyLogin RPC")
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in StartPasskeyLogin RPC: %s", type(exc).__name__
+            )
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details("Internal service error")
             return auth_pb2.StartPasskeyLoginResponse()
@@ -1849,9 +1883,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
             )
             db.commit()
-        except Exception:
+        except Exception as exc:
             db.rollback()
-            logger.exception("Failed to write login.passkey_failed audit log")
+            logger.error(
+                "Failed to write login.passkey_failed audit log: %s", type(exc).__name__
+            )
 
     def _finish_passkey_login_db_sync(
         self,
@@ -1917,9 +1953,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     return _fail(db, user.id)
                 if self._account_check(user) is not None:
                     return _fail(db, user.id)
-            except Exception:
+            except Exception as exc:
                 db.rollback()
-                logger.exception("Unexpected error verifying a passkey login")
+                logger.error(
+                    "Unexpected error verifying a passkey login: %s", type(exc).__name__
+                )
                 return _fail()
 
             try:
@@ -1939,10 +1977,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                 )
                 db.commit()
-            except Exception:
+            except Exception as exc:
                 db.rollback()
-                logger.exception(
-                    f"Database error during passkey login for user ID: {user.id}"
+                logger.error(
+                    "Database error during passkey login for user ID: %s (%s)",
+                    user.id,
+                    type(exc).__name__,
                 )
                 return None, AuthErrorCode.DB_ERROR
             return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
@@ -1957,8 +1997,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             result, code = await asyncio.to_thread(
                 self._finish_passkey_login_db_sync, request, ip_address, user_agent
             )
-        except Exception:
-            logger.exception("Unexpected error in FinishPasskeyLogin RPC")
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in FinishPasskeyLogin RPC: %s", type(exc).__name__
+            )
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details("Internal service error")
             return auth_pb2.FinishPasskeyLoginResponse()

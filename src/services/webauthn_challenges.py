@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import uuid
 
 from services import totp_rate_limit
@@ -16,8 +17,15 @@ class ChallengeStoreUnavailable(Exception):
     """Redis could not be reached: the passkey operation must be refused."""
 
 
-def _key(challenge_id: str) -> str:
-    return f"webauthn-challenge:{challenge_id}"
+# Login challenges use random ids only; anything else never reaches Redis.
+_RANDOM_ID = re.compile(r"[0-9a-f]{32}")
+
+
+def _key(challenge_id: str, purpose: str) -> str:
+    # Registration challenges live under their own prefix so no id sent through
+    # the public login path can ever address (and burn) one.
+    prefix = "webauthn-challenge-reg" if purpose == "register" else "webauthn-challenge"
+    return f"{prefix}:{challenge_id}"
 
 
 def store(
@@ -33,7 +41,9 @@ def store(
     challenge_id = challenge_id or uuid.uuid4().hex
     try:
         totp_rate_limit._redis_client().set(
-            _key(challenge_id), json.dumps({"purpose": purpose, "data": data}), ex=ttl
+            _key(challenge_id, purpose),
+            json.dumps({"purpose": purpose, "data": data}),
+            ex=ttl,
         )
     except Exception as exc:
         logger.warning("WebAuthn challenge store unavailable: %s", type(exc).__name__)
@@ -47,8 +57,16 @@ def consume_any(
     """Atomically read and delete a challenge whose purpose is one of `purposes`.
     Returns (purpose, data), or None when missing, expired or of another purpose
     (the latter is burned too)."""
+    if "register" in purposes:
+        if purposes != {"register"}:
+            return None
+        key = _key(challenge_id, "register")
+    else:
+        if not isinstance(challenge_id, str) or not _RANDOM_ID.fullmatch(challenge_id):
+            return None
+        key = _key(challenge_id, "login")
     try:
-        raw = totp_rate_limit._redis_client().getdel(_key(challenge_id))
+        raw = totp_rate_limit._redis_client().getdel(key)
     except Exception as exc:
         logger.warning("WebAuthn challenge store unavailable: %s", type(exc).__name__)
         raise ChallengeStoreUnavailable() from exc

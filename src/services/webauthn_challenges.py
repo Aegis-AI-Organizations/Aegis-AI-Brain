@@ -41,9 +41,12 @@ def store(
     return challenge_id
 
 
-def consume(challenge_id: str, purpose: str) -> dict | None:
-    """Atomically read and delete a challenge. A challenge of another purpose is
-    burned too, so it can never be retried against the right endpoint."""
+def consume_any(
+    challenge_id: str, purposes: frozenset[str] | set[str]
+) -> tuple[str, dict] | None:
+    """Atomically read and delete a challenge whose purpose is one of `purposes`.
+    Returns (purpose, data), or None when missing, expired or of another purpose
+    (the latter is burned too)."""
     try:
         raw = totp_rate_limit._redis_client().getdel(_key(challenge_id))
     except Exception as exc:
@@ -55,7 +58,16 @@ def consume(challenge_id: str, purpose: str) -> dict | None:
         payload = json.loads(raw)
     except (TypeError, ValueError):
         return None
-    if not isinstance(payload, dict) or payload.get("purpose") != purpose:
+    if not isinstance(payload, dict) or payload.get("purpose") not in purposes:
         return None
     data = payload.get("data")
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    return payload["purpose"], data
+
+
+def consume(challenge_id: str, purpose: str) -> dict | None:
+    """Atomically read and delete a challenge. A challenge of another purpose is
+    burned too, so it can never be retried against the right endpoint."""
+    result = consume_any(challenge_id, {purpose})
+    return result[1] if result else None

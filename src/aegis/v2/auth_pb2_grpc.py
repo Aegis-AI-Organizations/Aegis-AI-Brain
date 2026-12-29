@@ -120,6 +120,36 @@ class AuthServiceStub(object):
                 request_serializer=aegis_dot_v2_dot_auth__pb2.RegenerateRecoveryCodesRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_auth__pb2.RegenerateRecoveryCodesResponse.FromString,
                 _registered_method=True)
+        self.StartPasskeyRegistration = channel.unary_unary(
+                '/aegis.v2.AuthService/StartPasskeyRegistration',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyRegistrationRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyRegistrationResponse.FromString,
+                _registered_method=True)
+        self.FinishPasskeyRegistration = channel.unary_unary(
+                '/aegis.v2.AuthService/FinishPasskeyRegistration',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyRegistrationRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyRegistrationResponse.FromString,
+                _registered_method=True)
+        self.ListPasskeys = channel.unary_unary(
+                '/aegis.v2.AuthService/ListPasskeys',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.ListPasskeysRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.ListPasskeysResponse.FromString,
+                _registered_method=True)
+        self.DeletePasskey = channel.unary_unary(
+                '/aegis.v2.AuthService/DeletePasskey',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.DeletePasskeyRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.DeletePasskeyResponse.FromString,
+                _registered_method=True)
+        self.StartPasskeyLogin = channel.unary_unary(
+                '/aegis.v2.AuthService/StartPasskeyLogin',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyLoginRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyLoginResponse.FromString,
+                _registered_method=True)
+        self.FinishPasskeyLogin = channel.unary_unary(
+                '/aegis.v2.AuthService/FinishPasskeyLogin',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyLoginRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyLoginResponse.FromString,
+                _registered_method=True)
 
 
 class AuthServiceServicer(object):
@@ -271,6 +301,48 @@ class AuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def StartPasskeyRegistration(self, request, context):
+        """StartPasskeyRegistration returns WebAuthn creation options after verifying the password.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FinishPasskeyRegistration(self, request, context):
+        """FinishPasskeyRegistration verifies the attestation and stores the passkey.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListPasskeys(self, request, context):
+        """ListPasskeys lists the authenticated user's passkeys.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def DeletePasskey(self, request, context):
+        """DeletePasskey removes one of the user's passkeys after verifying the password.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def StartPasskeyLogin(self, request, context):
+        """StartPasskeyLogin returns WebAuthn request options, for passwordless login or as a second factor.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def FinishPasskeyLogin(self, request, context):
+        """FinishPasskeyLogin verifies the assertion and opens a session.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AuthServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -378,6 +450,36 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     servicer.RegenerateRecoveryCodes,
                     request_deserializer=aegis_dot_v2_dot_auth__pb2.RegenerateRecoveryCodesRequest.FromString,
                     response_serializer=aegis_dot_v2_dot_auth__pb2.RegenerateRecoveryCodesResponse.SerializeToString,
+            ),
+            'StartPasskeyRegistration': grpc.unary_unary_rpc_method_handler(
+                    servicer.StartPasskeyRegistration,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyRegistrationRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyRegistrationResponse.SerializeToString,
+            ),
+            'FinishPasskeyRegistration': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishPasskeyRegistration,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyRegistrationRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyRegistrationResponse.SerializeToString,
+            ),
+            'ListPasskeys': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListPasskeys,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.ListPasskeysRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.ListPasskeysResponse.SerializeToString,
+            ),
+            'DeletePasskey': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeletePasskey,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.DeletePasskeyRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.DeletePasskeyResponse.SerializeToString,
+            ),
+            'StartPasskeyLogin': grpc.unary_unary_rpc_method_handler(
+                    servicer.StartPasskeyLogin,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyLoginRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.StartPasskeyLoginResponse.SerializeToString,
+            ),
+            'FinishPasskeyLogin': grpc.unary_unary_rpc_method_handler(
+                    servicer.FinishPasskeyLogin,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyLoginRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.FinishPasskeyLoginResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -948,6 +1050,168 @@ class AuthService(object):
             '/aegis.v2.AuthService/RegenerateRecoveryCodes',
             aegis_dot_v2_dot_auth__pb2.RegenerateRecoveryCodesRequest.SerializeToString,
             aegis_dot_v2_dot_auth__pb2.RegenerateRecoveryCodesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StartPasskeyRegistration(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/StartPasskeyRegistration',
+            aegis_dot_v2_dot_auth__pb2.StartPasskeyRegistrationRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.StartPasskeyRegistrationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FinishPasskeyRegistration(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/FinishPasskeyRegistration',
+            aegis_dot_v2_dot_auth__pb2.FinishPasskeyRegistrationRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.FinishPasskeyRegistrationResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListPasskeys(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/ListPasskeys',
+            aegis_dot_v2_dot_auth__pb2.ListPasskeysRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.ListPasskeysResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeletePasskey(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/DeletePasskey',
+            aegis_dot_v2_dot_auth__pb2.DeletePasskeyRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.DeletePasskeyResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def StartPasskeyLogin(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/StartPasskeyLogin',
+            aegis_dot_v2_dot_auth__pb2.StartPasskeyLoginRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.StartPasskeyLoginResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FinishPasskeyLogin(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/FinishPasskeyLogin',
+            aegis_dot_v2_dot_auth__pb2.FinishPasskeyLoginRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.FinishPasskeyLoginResponse.FromString,
             options,
             channel_credentials,
             insecure,

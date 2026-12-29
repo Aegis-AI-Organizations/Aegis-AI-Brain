@@ -47,3 +47,16 @@ async def test_mfa_challenge_token_rejected_on_protected_route():
 
     continuation.assert_called_once_with(handler_details)
     assert verified_identity.get() is None
+
+
+@pytest.mark.asyncio
+async def test_verify_totp_login_is_public():
+    """The second login step carries the mfa_token in the body, not a bearer."""
+    interceptor = AuthInterceptor()
+    continuation = AsyncMock(return_value="handler")
+    details = MockHandlerCallDetails([], method="/aegis.v2.AuthService/VerifyTotpLogin")
+
+    result = await interceptor.intercept_service(continuation, details)
+
+    continuation.assert_awaited_once()
+    assert result == "handler"

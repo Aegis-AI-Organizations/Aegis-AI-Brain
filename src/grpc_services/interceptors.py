@@ -19,6 +19,7 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
     _PUBLIC_METHODS = {
         "/aegis.v2.AuthService/Register",
         "/aegis.v2.AuthService/Login",
+        "/aegis.v2.AuthService/VerifyTotpLogin",
         "/aegis.v2.AuthService/Refresh",
         "/aegis.v2.AuthService/Logout",
         "/aegis.v2.AuthService/SetupPassword",

@@ -729,3 +729,172 @@ def test_regenerate_is_not_a_public_method():
         "/aegis.v2.AuthService/RegenerateRecoveryCodes"
         not in AuthInterceptor._PUBLIC_METHODS
     )
+
+
+# ---------------------------------------------------------------------------
+# VerifyTotpLogin with a recovery code
+# ---------------------------------------------------------------------------
+
+
+def _seed_codes(service, user):
+    from services import recovery_codes as rc
+
+    with service.session_factory() as db:
+        codes = rc.replace_codes(db, user.id)
+        db.commit()
+    return codes
+
+
+async def _verify_login(service, user, code, jti=None, context=None):
+    context = context or MagicMock()
+    token = _mfa_token(user, jti=jti)
+    with patch.object(
+        AuthService, "_create_session_tokens", return_value=("access", "refresh")
+    ):
+        resp = await service.VerifyTotpLogin(
+            auth_pb2.VerifyTotpLoginRequest(mfa_token=token, code=code), context
+        )
+    return resp, context
+
+
+def _audit_actions(service):
+    from models.audit_log import AuditLog
+
+    with service.session_factory() as db:
+        return [a.action for a in db.query(AuditLog).all()]
+
+
+@pytest.mark.asyncio
+async def test_recovery_code_login_returns_tokens_and_audits(real_service):
+    user, _ = _persist_user(real_service)
+    codes = _seed_codes(real_service, user)
+
+    resp, _ctx = await _verify_login(real_service, user, codes[0])
+
+    assert resp.access_token == "access"
+    assert resp.refresh_token == "refresh"
+    actions = _audit_actions(real_service)
+    assert "login.success" in actions
+    assert "login.recovery_code_used" in actions
+
+
+@pytest.mark.asyncio
+async def test_recovery_code_reuse_is_rejected_and_counted(real_service, _fake_redis):
+    user, _ = _persist_user(real_service)
+    codes = _seed_codes(real_service, user)
+    jti = str(uuid.uuid4())
+
+    first, _ = await _verify_login(real_service, user, codes[0], jti=jti)
+    second, ctx = await _verify_login(real_service, user, codes[0], jti=jti)
+
+    assert first.access_token == "access"
+    assert second.access_token == ""
+    ctx.set_code.assert_called_once_with(grpc.StatusCode.UNAUTHENTICATED)
+    assert sum(int(v) for v in _fake_redis.data.values()) == 1
+
+
+@pytest.mark.asyncio
+async def test_recovery_code_accepts_lowercase_and_dashless(real_service):
+    user, _ = _persist_user(real_service)
+    codes = _seed_codes(real_service, user)
+
+    resp, _ = await _verify_login(
+        real_service, user, "  " + codes[0].lower().replace("-", " ") + " "
+    )
+
+    assert resp.access_token == "access"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "garbage", ["", "   ", "not-a-code", "é€\x00-\n", "12345", "1234567"]
+)
+async def test_recovery_code_garbage_is_unauthenticated(
+    real_service, _fake_redis, garbage
+):
+    user, _ = _persist_user(real_service)
+    _seed_codes(real_service, user)
+
+    resp, ctx = await _verify_login(real_service, user, garbage)
+
+    assert resp.access_token == ""
+    ctx.set_code.assert_called_once_with(grpc.StatusCode.UNAUTHENTICATED)
+    assert sum(int(v) for v in _fake_redis.data.values()) == 1
+
+
+@pytest.mark.asyncio
+async def test_locked_token_rejects_valid_recovery_code(real_service):
+    user, _ = _persist_user(real_service)
+    codes = _seed_codes(real_service, user)
+
+    with patch("grpc_services.auth.is_totp_locked", return_value=True):
+        resp, ctx = await _verify_login(real_service, user, codes[0])
+
+    assert resp.access_token == ""
+    ctx.set_code.assert_called_once_with(grpc.StatusCode.RESOURCE_EXHAUSTED)
+    from services import recovery_codes as rc
+
+    with real_service.session_factory() as db:
+        assert rc.remaining_count(db, user.id) == 10
+
+
+@pytest.mark.asyncio
+async def test_six_digit_value_is_never_looked_up_as_recovery_code(real_service):
+    user, _ = _persist_user(real_service)
+    _seed_codes(real_service, user)
+
+    with patch("grpc_services.auth.recovery_codes.consume_code") as consume:
+        resp, _ = await _verify_login(real_service, user, "000000")
+
+    consume.assert_not_called()
+    assert resp.access_token == ""
+
+
+@pytest.mark.asyncio
+async def test_totp_login_does_not_audit_recovery_use(real_service):
+    user, secret = _persist_user(real_service)
+    resp, _ = await _verify_login(real_service, user, pyotp.TOTP(secret).now())
+
+    assert resp.access_token == "access"
+    assert "login.recovery_code_used" not in _audit_actions(real_service)
+
+
+def test_concurrent_recovery_code_double_consume_yields_one_success(tmp_path):
+    """Two threads race on the same code against a file-backed sqlite DB."""
+    import threading
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from models import Base
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'race.db'}",
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    Base.metadata.create_all(engine)
+    service = AuthService()
+    service._session_factory = sessionmaker(engine, expire_on_commit=False)
+    user, _ = _persist_user(service)
+    code = _seed_codes(service, user)[0]
+
+    barrier = threading.Barrier(2)
+    results: list = []
+
+    def attempt():
+        token = _mfa_token(user)
+        req = auth_pb2.VerifyTotpLoginRequest(mfa_token=token, code=code)
+        barrier.wait()
+        out, _err = service._verify_totp_login_db_sync(req)
+        results.append(out is not None)
+
+    threads = [threading.Thread(target=attempt) for _ in range(2)]
+    # Patch once outside the threads: patch.object is not thread-safe.
+    with patch.object(AuthService, "_create_session_tokens", return_value=("a", "r")):
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    engine.dispose()
+
+    assert sorted(results) == [False, True]

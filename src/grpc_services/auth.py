@@ -55,6 +55,11 @@ USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
 
 
+def _is_totp_code_format(value: str) -> bool:
+    """True for a 6-digit ASCII numeric string (a TOTP code, never a recovery code)."""
+    return len(value) == 6 and value.isascii() and value.isdigit()
+
+
 def _sanitize_ip(value: str | None) -> str | None:
     """Keep only a single, valid IP (fits String(45)); drop anything else."""
     if not value:
@@ -1410,7 +1415,23 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             if not user:
                 return None, AuthErrorCode.INVALID_TOKEN
 
-            if not verify_and_consume_totp_code(user, request.code):
+            submitted = request.code or ""
+            used_recovery_code = False
+            if _is_totp_code_format(submitted):
+                verified = verify_and_consume_totp_code(user, submitted)
+            else:
+                # Not a 6-digit value: treat as a recovery code. Never logged.
+                try:
+                    verified = bool(
+                        submitted.strip()
+                        and recovery_codes.consume_code(db, user.id, submitted)
+                    )
+                except Exception:
+                    db.rollback()
+                    verified = False
+                used_recovery_code = verified
+
+            if not verified:
                 try:
                     register_totp_failure(jti)
                 except Exception:
@@ -1446,6 +1467,17 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                         ip_address=ip_address,
                     )
                 )
+                if used_recovery_code:
+                    db.add(
+                        AuditLog(
+                            action="login.recovery_code_used",
+                            user_id=user.id,
+                            workspace_id=user.workspace_id,
+                            target_type="user",
+                            target_id=str(user.id),
+                            ip_address=ip_address,
+                        )
+                    )
                 db.commit()
             except Exception:
                 db.rollback()

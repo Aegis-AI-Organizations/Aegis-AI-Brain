@@ -1687,6 +1687,7 @@ async def test_get_me_reports_totp_enabled_state(auth_service, mock_db):
     enabled_user.totp_enabled_at = datetime.now(timezone.utc)
     disabled_user = _active_user()
     assert disabled_user.totp_enabled_at is None
+    mock_db.scalar.return_value = 0
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
         mock_get_id.return_value = _identity(enabled_user.id)

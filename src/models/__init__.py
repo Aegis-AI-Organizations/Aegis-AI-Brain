@@ -13,6 +13,7 @@ from models.agent import Agent
 from models.workspace_membership import WorkspaceMembership
 from models.workspace_invitation import WorkspaceInvitation
 from models.notification import Notification
+from models.recovery_code import RecoveryCode
 
 __all__ = [
     "Base",
@@ -34,4 +35,5 @@ __all__ = [
     "WorkspaceMembership",
     "WorkspaceInvitation",
     "Notification",
+    "RecoveryCode",
 ]

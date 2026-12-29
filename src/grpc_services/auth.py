@@ -9,7 +9,7 @@ import asyncio
 import grpc
 import jwt
 import pyotp
-from sqlalchemy import func
+from sqlalchemy import delete, func
 from sqlalchemy.exc import IntegrityError
 
 import aegis.v2.auth_pb2 as auth_pb2
@@ -31,6 +31,8 @@ from services.notifications import invitation_received_payload, notify_users
 from utils.auth_utils import verify_password, hash_password
 from utils.totp_crypto import encrypt_secret
 from utils.totp_verify import verify_and_consume_totp_code
+from models.recovery_code import RecoveryCode
+from services import recovery_codes
 from services.totp_rate_limit import is_totp_locked, register_totp_failure
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
@@ -51,6 +53,11 @@ logger = logging.getLogger(__name__)
 REFRESH_TOKEN_TTL = timedelta(days=7)
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
+
+
+def _is_totp_code_format(value: str) -> bool:
+    """True for a 6-digit ASCII numeric string (a TOTP code, never a recovery code)."""
+    return len(value) == 6 and value.isascii() and value.isdigit()
 
 
 def _sanitize_ip(value: str | None) -> str | None:
@@ -864,7 +871,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "company_name": workspace.name if workspace else "",
                 "workspace_visibility": workspace.visibility if workspace else "",
                 "totp_enabled": user.totp_enabled_at is not None,
+                "recovery_codes_remaining": 0,
+                "recovery_codes_generated": False,
             }
+            if user.totp_enabled_at is not None:
+                user_data["recovery_codes_remaining"] = recovery_codes.remaining_count(
+                    db, user.id
+                )
+                user_data["recovery_codes_generated"] = recovery_codes.ever_generated(
+                    db, user.id
+                )
 
             return user_data, AuthErrorCode.SUCCESS
 
@@ -901,6 +917,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             avatar_url=user["avatar_url"],
             workspace_visibility=user["workspace_visibility"],
             totp_enabled=user["totp_enabled"],
+            recovery_codes_remaining=user["recovery_codes_remaining"],
+            recovery_codes_generated=user["recovery_codes_generated"],
         )
 
     def _logout_db_sync(self, refresh_token: str) -> AuthErrorCode:
@@ -1165,15 +1183,15 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         code: str,
         current_session_id: str | None = None,
         workspace_id: str | None = None,
-    ) -> AuthErrorCode:
+    ) -> tuple[AuthErrorCode, list[str]]:
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
             if not user:
-                return AuthErrorCode.USER_NOT_FOUND
+                return AuthErrorCode.USER_NOT_FOUND, []
             if user.totp_secret_encrypted is None:
-                return AuthErrorCode.INVALID_INPUT
+                return AuthErrorCode.INVALID_INPUT, []
             if not verify_and_consume_totp_code(user, code):
-                return AuthErrorCode.INVALID_CREDENTIALS
+                return AuthErrorCode.INVALID_CREDENTIALS, []
             try:
                 user.totp_enabled_at = datetime.now(timezone.utc)
                 self._revoke_sessions_sync(
@@ -1188,18 +1206,19 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                         target_id=user_id,
                     )
                 )
+                codes = recovery_codes.replace_codes(db, user.id)
                 db.commit()
-                return AuthErrorCode.SUCCESS
+                return AuthErrorCode.SUCCESS, codes
             except Exception:
                 db.rollback()
-                return AuthErrorCode.DB_ERROR
+                return AuthErrorCode.DB_ERROR, []
 
     @with_identity(verified_only=True)
     async def ConfirmTotpEnrollment(
         self, request: auth_pb2.ConfirmTotpEnrollmentRequest, context, identity
     ) -> auth_pb2.ConfirmTotpEnrollmentResponse:
         user_id = identity["user_id"]
-        code = await asyncio.to_thread(
+        code, codes = await asyncio.to_thread(
             self._confirm_totp_enrollment_db_sync,
             user_id,
             request.code,
@@ -1222,7 +1241,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             context.set_code(grpc.StatusCode.INTERNAL)
             return auth_pb2.ConfirmTotpEnrollmentResponse(success=False)
 
-        return auth_pb2.ConfirmTotpEnrollmentResponse(success=True)
+        return auth_pb2.ConfirmTotpEnrollmentResponse(
+            success=True, recovery_codes=codes
+        )
 
     def _disable_totp_db_sync(
         self,
@@ -1233,7 +1254,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         workspace_id: str | None = None,
     ) -> AuthErrorCode:
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND
             if user.totp_secret_encrypted is None:
@@ -1247,6 +1268,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 user.totp_secret_encrypted = None
                 user.totp_enabled_at = None
                 user.totp_last_used_step = None
+                db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
                 self._revoke_sessions_sync(
                     db, user_id, current_session_id, "totp_disabled"
                 )
@@ -1300,6 +1322,70 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
         return auth_pb2.DisableTotpResponse(success=True)
 
+    def _regenerate_recovery_codes_db_sync(
+        self,
+        user_id: str,
+        password: str,
+        code: str,
+        workspace_id: str | None = None,
+    ) -> tuple[AuthErrorCode, list[str]]:
+        with self.session_factory() as db:
+            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
+            if not user:
+                return AuthErrorCode.USER_NOT_FOUND, []
+            if user.totp_enabled_at is None or user.totp_secret_encrypted is None:
+                return AuthErrorCode.INVALID_INPUT, []
+            if not verify_password(password, user.password_hash):
+                return AuthErrorCode.INVALID_CREDENTIALS, []
+            if not verify_and_consume_totp_code(user, code):
+                return AuthErrorCode.INVALID_TOKEN, []
+
+            try:
+                codes = recovery_codes.replace_codes(db, user.id)
+                db.add(
+                    AuditLog(
+                        user_id=uuid.UUID(user_id),
+                        workspace_id=uuid.UUID(workspace_id) if workspace_id else None,
+                        action="totp.recovery_regenerated",
+                        target_type="user",
+                        target_id=user_id,
+                    )
+                )
+                db.commit()
+                return AuthErrorCode.SUCCESS, codes
+            except Exception:
+                db.rollback()
+                return AuthErrorCode.DB_ERROR, []
+
+    @with_identity(verified_only=True)
+    async def RegenerateRecoveryCodes(
+        self, request: auth_pb2.RegenerateRecoveryCodesRequest, context, identity
+    ) -> auth_pb2.RegenerateRecoveryCodesResponse:
+        code, codes = await asyncio.to_thread(
+            self._regenerate_recovery_codes_db_sync,
+            identity["user_id"],
+            request.password,
+            request.code,
+            identity.get("workspace_id"),
+        )
+        if code == AuthErrorCode.USER_NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("User not found")
+        elif code == AuthErrorCode.INVALID_INPUT:
+            context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+            context.set_details("TOTP is not enabled")
+        elif code == AuthErrorCode.INVALID_CREDENTIALS:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Invalid password")
+        elif code == AuthErrorCode.INVALID_TOKEN:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("Invalid TOTP code")
+        elif code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+        else:
+            return auth_pb2.RegenerateRecoveryCodesResponse(recovery_codes=codes)
+        return auth_pb2.RegenerateRecoveryCodesResponse()
+
     def _verify_totp_login_db_sync(
         self,
         request: auth_pb2.VerifyTotpLoginRequest,
@@ -1329,7 +1415,23 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             if not user:
                 return None, AuthErrorCode.INVALID_TOKEN
 
-            if not verify_and_consume_totp_code(user, request.code):
+            submitted = request.code or ""
+            used_recovery_code = False
+            if _is_totp_code_format(submitted):
+                verified = verify_and_consume_totp_code(user, submitted)
+            else:
+                # Not a 6-digit value: treat as a recovery code. Never logged.
+                try:
+                    verified = bool(
+                        submitted.strip()
+                        and recovery_codes.consume_code(db, user.id, submitted)
+                    )
+                except Exception:
+                    db.rollback()
+                    verified = False
+                used_recovery_code = verified
+
+            if not verified:
                 try:
                     register_totp_failure(jti)
                 except Exception:
@@ -1365,6 +1467,17 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                         ip_address=ip_address,
                     )
                 )
+                if used_recovery_code:
+                    db.add(
+                        AuditLog(
+                            action="login.recovery_code_used",
+                            user_id=user.id,
+                            workspace_id=user.workspace_id,
+                            target_type="user",
+                            target_id=str(user.id),
+                            ip_address=ip_address,
+                        )
+                    )
                 db.commit()
             except Exception:
                 db.rollback()
@@ -1467,7 +1580,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         Does not commit; the caller owns the transaction. Returns the count.
         """
         conditions = [
-            UserSession.user_id == user_id,
+            UserSession.user_id == uuid.UUID(str(user_id)),
             UserSession.revoked_at.is_(None),
         ]
         if except_session_id:

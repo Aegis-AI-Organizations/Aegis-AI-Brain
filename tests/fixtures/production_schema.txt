@@ -42,6 +42,11 @@ COL password_reset_tokens.id uuid null=NO def=-
 COL password_reset_tokens.token_hash character varying(255) null=NO def=-
 COL password_reset_tokens.used_at timestamp with time zone null=YES def=-
 COL password_reset_tokens.user_id uuid null=NO def=-
+COL recovery_codes.code_hash character varying(64) null=NO def=-
+COL recovery_codes.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL recovery_codes.id uuid null=NO def=-
+COL recovery_codes.used_at timestamp with time zone null=YES def=-
+COL recovery_codes.user_id uuid null=NO def=-
 COL refresh_tokens.created_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP
 COL refresh_tokens.expires_at timestamp with time zone null=NO def=-
 COL refresh_tokens.id uuid null=NO def=gen_random_uuid()
@@ -147,6 +152,8 @@ CON onboarding_invitations onboarding_invitations_user_id_fkey FOREIGN KEY (user
 CON password_reset_tokens password_reset_tokens_pkey PRIMARY KEY (id)
 CON password_reset_tokens password_reset_tokens_token_hash_key UNIQUE (token_hash)
 CON password_reset_tokens password_reset_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+CON recovery_codes recovery_codes_pkey PRIMARY KEY (id)
+CON recovery_codes recovery_codes_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 CON refresh_tokens refresh_tokens_pkey PRIMARY KEY (id)
 CON refresh_tokens refresh_tokens_replaced_by_id_fkey FOREIGN KEY (replaced_by_id) REFERENCES refresh_tokens(id) ON DELETE SET NULL
 CON refresh_tokens refresh_tokens_session_id_fkey FOREIGN KEY (session_id) REFERENCES user_sessions(id) ON DELETE CASCADE
@@ -203,6 +210,7 @@ IDX idx_vulnerabilities_scan_id public.vulnerabilities USING btree (scan_id)
 IDX ix_notifications_unread public.notifications USING btree (user_id) WHERE (read_at IS NULL)
 IDX ix_notifications_user_created public.notifications USING btree (user_id, created_at DESC)
 IDX ix_password_reset_tokens_user_id public.password_reset_tokens USING btree (user_id)
+IDX ix_recovery_codes_user_hash public.recovery_codes USING btree (user_id, code_hash)
 IDX ix_refresh_tokens_session_id public.refresh_tokens USING btree (session_id)
 IDX ix_token_ledger_scan_id_reason_unique public.token_ledger USING btree (scan_id, reason) WHERE (scan_id IS NOT NULL)
 IDX ix_user_sessions_user_id public.user_sessions USING btree (user_id)
@@ -215,6 +223,7 @@ IDX onboarding_invitations_pkey public.onboarding_invitations USING btree (id)
 IDX onboarding_invitations_token_hash_key public.onboarding_invitations USING btree (token_hash)
 IDX password_reset_tokens_pkey public.password_reset_tokens USING btree (id)
 IDX password_reset_tokens_token_hash_key public.password_reset_tokens USING btree (token_hash)
+IDX recovery_codes_pkey public.recovery_codes USING btree (id)
 IDX refresh_tokens_pkey public.refresh_tokens USING btree (id)
 IDX refresh_tokens_token_hash_key public.refresh_tokens USING btree (token_hash)
 IDX scans_pkey public.scans USING btree (id)

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Query, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import aegis.v2.auth_pb2 as auth_pb2
+import aegis.v2.company_pb2 as company_pb2
 from grpc_services.auth import AuthService
 from grpc_services.workspace import WorkspaceService
 from models import Base
@@ -246,7 +247,7 @@ async def test_wrong_owner_password_changes_nothing(service, email_mock, _fake_r
     assert code == grpc.StatusCode.UNAUTHENTICATED
     assert resp.success is False
     _assert_untouched(service, member)
-    assert _fake_redis.data[f"owner-reset-fail:{owner.id}"] == 1
+    assert _fake_redis.data[f"owner-reset-attempts:{owner.id}"] == 1
     email_mock.assert_not_called()
 
 
@@ -269,7 +270,7 @@ async def test_success_resets_failure_counter(service, email_mock, _fake_redis):
     ws, owner, member = _setup(service)
     await _reset(service, owner, ws, member.id, password="nope")
     await _reset(service, owner, ws, member.id)
-    assert f"owner-reset-fail:{owner.id}" not in _fake_redis.data
+    assert f"owner-reset-attempts:{owner.id}" not in _fake_redis.data
 
 
 @pytest.mark.asyncio
@@ -344,17 +345,55 @@ async def test_cannot_reset_other_owner(service, email_mock):
         )
 
 
-@pytest.mark.asyncio
-async def test_member_with_other_home_workspace_is_not_found(service, email_mock):
-    ws, owner, member = _setup(service)
-    other_ws = _workspace(service)
+def _make_independent(service, user):
+    """Self-registered accounts own a private workspace."""
     with service.session_factory() as db:
-        db.get(User, member.id).workspace_id = other_ws.id
+        db.add(
+            Workspace(
+                id=uuid.uuid4(), name="Mine", visibility="private", owner_id=user.id
+            )
+        )
+        db.commit()
+
+
+@pytest.mark.asyncio
+async def test_independent_user_joined_and_switched_is_not_found(service, email_mock):
+    ws, owner, member = _setup(service)
+    _make_independent(service, member)
+    with service.session_factory() as db:  # SwitchWorkspace sets the active one
+        db.get(User, member.id).workspace_id = ws.id
         db.commit()
     resp, code, _ = await _reset(service, owner, ws, member.id)
     assert code == grpc.StatusCode.NOT_FOUND
     _assert_untouched(service, member)
     email_mock.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_managed_user_stays_eligible_after_switching_away_and_back(
+    service, email_mock
+):
+    ws, owner, member = _setup(service)
+    with service.session_factory() as db:
+        db.get(User, member.id).workspace_id = _workspace(service).id
+        db.commit()
+    with service.session_factory() as db:
+        db.get(User, member.id).workspace_id = ws.id
+        db.commit()
+    resp, code, _ = await _reset(service, owner, ws, member.id)
+    assert resp.success is True and code is None
+
+
+@pytest.mark.asyncio
+async def test_managed_user_eligible_while_active_workspace_is_elsewhere(
+    service, email_mock
+):
+    ws, owner, member = _setup(service)
+    with service.session_factory() as db:
+        db.get(User, member.id).workspace_id = _workspace(service).id
+        db.commit()
+    resp, code, _ = await _reset(service, owner, ws, member.id)
+    assert resp.success is True and code is None
 
 
 @pytest.mark.asyncio
@@ -368,11 +407,9 @@ async def test_unknown_and_out_of_workspace_are_indistinguishable(service, email
 
 
 @pytest.mark.asyncio
-async def test_member_with_other_home_workspace_matches_unknown(service, email_mock):
+async def test_independent_member_matches_unknown(service, email_mock):
     ws, owner, member = _setup(service)
-    with service.session_factory() as db:
-        db.get(User, member.id).workspace_id = _workspace(service).id
-        db.commit()
+    _make_independent(service, member)
     _, c1, d1 = await _reset(service, owner, ws, member.id)
     _, c2, d2 = await _reset(service, owner, ws, uuid.uuid4())
     assert (c1, d1) == (c2, d2)
@@ -443,27 +480,88 @@ async def test_failures_do_not_log_password(service, email_mock, caplog):
         assert secret not in text
 
 
-def test_workspace_member_security_resettable_flag(service):
+@pytest.mark.asyncio
+async def test_workspace_member_security_resettable_flag(service):
     ws, owner, member = _setup(service)
-    foreign = _user(service, _workspace(service).id)
+    indep = _user(service, ws.id)  # joined and switched to ws
+    _make_independent(service, indep)
+    away = _user(service, _workspace(service).id)  # managed, active elsewhere
     with service.session_factory() as db:
-        db.add(
-            WorkspaceMembership(
-                user_id=foreign.id, workspace_id=ws.id, role=UserRole.viewer
+        for u in (indep, away):
+            db.add(
+                WorkspaceMembership(
+                    user_id=u.id, workspace_id=ws.id, role=UserRole.viewer
+                )
             )
-        )
         db.commit()
+    wsvc = WorkspaceService(email_service=MagicMock())
+    wsvc._session_factory = service._session_factory
+    context = MagicMock()
+    identity = {"user_id": str(owner.id), "workspace_id": str(ws.id), "role": "owner"}
+    with patch("grpc_services.utils.get_identity", return_value=identity):
+        resp = await wsvc.ListWorkspaceMembers(
+            company_pb2.ListWorkspaceMembersRequest(), context
+        )
+    flags = {m.user_id: m.security_resettable for m in resp.members}
+    assert flags[str(owner.id)] is False
+    assert flags[str(member.id)] is True
+    assert flags[str(indep.id)] is False
+    assert flags[str(away.id)] is True
+
+
+@pytest.mark.asyncio
+async def test_attempts_over_limit_never_reach_password_check(service, email_mock):
+    ws, owner, member = _setup(service)
+    with patch(
+        "grpc_services.auth.verify_password", side_effect=lambda *a: False
+    ) as spy:
+        results = [
+            await _reset(service, owner, ws, member.id, password="x")
+            for _ in range(rl.LIMIT + 4)
+        ]
+    assert spy.call_count == rl.LIMIT
+    codes = [c for _, c, _ in results]
+    assert codes[: rl.LIMIT] == [grpc.StatusCode.UNAUTHENTICATED] * rl.LIMIT
+    assert codes[rl.LIMIT :] == [grpc.StatusCode.RESOURCE_EXHAUSTED] * 4
+
+
+@pytest.mark.asyncio
+async def test_invalid_target_with_right_password_does_not_clear_counter(
+    service, email_mock, _fake_redis
+):
+    ws, owner, member = _setup(service)
+    await _reset(service, owner, ws, member.id, password="nope")
+    await _reset(service, owner, ws, owner.id)  # self: FAILED_PRECONDITION
+    await _reset(service, owner, ws, uuid.uuid4())  # NOT_FOUND
+    assert _fake_redis.data[f"owner-reset-attempts:{owner.id}"] == 3
+
+
+@pytest.mark.asyncio
+async def test_redis_down_on_final_reset_does_not_undo_reset(service, email_mock):
+    ws, owner, member = _setup(service)
+    with patch("grpc_services.auth.owner_reset_rate_limit.reset") as r:
+        r.side_effect = rl.ThrottleUnavailable()
+        resp, code, _ = await _reset(service, owner, ws, member.id)
+    assert resp.success is True and code is None
+
+
+@pytest.mark.asyncio
+async def test_missing_name_does_not_greet_none(service, email_mock):
+    ws, owner, member = _setup(service)
     with service.session_factory() as db:
-        workspace = db.get(Workspace, ws.id)
-        flags = {
-            m.user_id: WorkspaceService._workspace_member(
-                m, workspace
-            ).security_resettable
-            for m in db.query(WorkspaceMembership).filter_by(workspace_id=ws.id).all()
-        }
-    assert flags[owner.id] is False
-    assert flags[member.id] is True
-    assert flags[foreign.id] is False
+        db.get(User, member.id).name = None
+        db.commit()
+    resp, code, _ = await _reset(service, owner, ws, member.id)
+    assert resp.success is True
+    sent = email_mock.call_args.kwargs
+    assert sent["user_name"] in ("", member.email.split("@")[0])
+    from utils.email_utils import render_security_reset_email
+
+    for name in (None, "", "   "):
+        _, html, text = render_security_reset_email(
+            user_name=name, workspace_name="Acme", reset_at=datetime.now(timezone.utc)
+        )
+        assert "None" not in html and "None" not in text
 
 
 def test_security_reset_email_content():

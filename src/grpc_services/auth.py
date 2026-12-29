@@ -41,6 +41,7 @@ from services import (
 )
 from models.webauthn_credential import WebauthnCredential
 from services import owner_reset_rate_limit
+from services.security_management import is_security_managed_by
 from services.totp_rate_limit import is_totp_locked, register_totp_failure
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
@@ -1376,12 +1377,6 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
         Returns (code, email_data); email_data is only set on SUCCESS.
         """
-        try:
-            if owner_reset_rate_limit.is_locked(owner_id):
-                return AuthErrorCode.RATE_LIMITED, None
-        except owner_reset_rate_limit.ThrottleUnavailable:
-            return AuthErrorCode.UNAVAILABLE, None
-
         owner_uuid = uuid.UUID(owner_id)
         target_uuid = uuid.UUID(target_id)
         with self.session_factory() as db:
@@ -1399,25 +1394,32 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 ):
                     return AuthErrorCode.FORBIDDEN, None
 
+                # Atomic: every attempt is counted BEFORE the password is
+                # checked, so parallel requests cannot all slip under the limit.
+                # The counter is only cleared by a completed reset.
+                try:
+                    allowed = owner_reset_rate_limit.acquire_attempt(owner_id)
+                except owner_reset_rate_limit.ThrottleUnavailable:
+                    return AuthErrorCode.UNAVAILABLE, None
+                if not allowed:
+                    return AuthErrorCode.RATE_LIMITED, None
+
                 owner = db.get(User, owner_uuid)
                 if not owner or not verify_password(
                     owner_password, owner.password_hash
                 ):
-                    try:
-                        owner_reset_rate_limit.register_failure(owner_id)
-                    except owner_reset_rate_limit.ThrottleUnavailable:
-                        return AuthErrorCode.UNAVAILABLE, None
                     return AuthErrorCode.INVALID_CREDENTIALS, None
-                try:
-                    owner_reset_rate_limit.reset(owner_id)
-                except owner_reset_rate_limit.ThrottleUnavailable:
-                    return AuthErrorCode.UNAVAILABLE, None
 
                 if target_uuid == owner_uuid:
                     return AuthErrorCode.INVALID_INPUT, None
-                # Same code for "not a member" and "home workspace elsewhere".
+                # One NOT_FOUND for unknown, non-member and unmanaged accounts
+                # (see services.security_management for the rule).
                 membership = db.get(WorkspaceMembership, (target_uuid, workspace.id))
                 if membership is None:
+                    return AuthErrorCode.NOT_FOUND, None
+                if membership.role == UserRole.owner:
+                    return AuthErrorCode.INVALID_INPUT, None
+                if not is_security_managed_by(db, target_uuid, workspace.id):
                     return AuthErrorCode.NOT_FOUND, None
                 target = (
                     db.query(User)
@@ -1425,10 +1427,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     .with_for_update()
                     .first()
                 )
-                if target is None or target.workspace_id != workspace.id:
+                if target is None:
                     return AuthErrorCode.NOT_FOUND, None
-                if membership.role == UserRole.owner:
-                    return AuthErrorCode.INVALID_INPUT, None
 
                 target.totp_secret_encrypted = None
                 target.totp_enabled_at = None
@@ -1461,16 +1461,23 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
                 email_data = {
                     "email": target.email,
-                    "name": target.name,
+                    "name": (target.name or "").strip() or target.email.split("@")[0],
                     "workspace_name": workspace.name,
                     "reset_at": reset_at,
                 }
                 db.commit()
-                return AuthErrorCode.SUCCESS, email_data
             except Exception:
                 db.rollback()
                 logger.exception("Database error during member security reset")
                 return AuthErrorCode.DB_ERROR, None
+
+        # Completed reset: only now is the owner's counter cleared. Best effort,
+        # the reset is committed and the key expires on its own.
+        try:
+            owner_reset_rate_limit.reset(owner_id)
+        except owner_reset_rate_limit.ThrottleUnavailable:
+            pass
+        return AuthErrorCode.SUCCESS, email_data
 
     @with_identity(verified_only=True)
     async def ResetMemberSecurity(

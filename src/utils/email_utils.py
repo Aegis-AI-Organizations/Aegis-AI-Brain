@@ -489,9 +489,12 @@ def render_security_reset_email(
 ) -> tuple[str, str, str]:
     if reset_at.tzinfo is None:
         reset_at = reset_at.replace(tzinfo=timezone.utc)
+    user_name = (user_name or "").strip()
+    user_name = (user_name or "").strip()
     when = reset_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     text_body, html_body = _build_email_parts(
         recipient_name=user_name,
+        greeting=f"Bonjour {user_name}," if user_name else "Bonjour,",
         company_name=workspace_name,
         action_url=f"{FRONTEND_BASE_URL.rstrip('/')}/login",
         action_label="Me connecter",

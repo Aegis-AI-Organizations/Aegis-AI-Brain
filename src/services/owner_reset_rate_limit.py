@@ -15,30 +15,26 @@ class ThrottleUnavailable(Exception):
 
 
 def _key(owner_id: str) -> str:
-    return f"owner-reset-fail:{owner_id}"
+    return f"owner-reset-attempts:{owner_id}"
 
 
-def is_locked(owner_id: str) -> bool:
-    """True once the owner has spent LIMIT failed password attempts in the window."""
-    try:
-        raw = totp_rate_limit._redis_client().get(_key(owner_id))
-    except Exception as exc:
-        logger.warning("Owner reset throttle unavailable: %s", type(exc).__name__)
-        raise ThrottleUnavailable() from exc
-    return raw is not None and int(raw) >= LIMIT
+def acquire_attempt(owner_id: str) -> bool:
+    """Atomically count one attempt; False once the window budget is spent.
 
-
-def register_failure(owner_id: str) -> None:
+    Counted BEFORE the password is checked, so parallel requests cannot all
+    slip under the limit. Raises ThrottleUnavailable on Redis errors (fail-closed).
+    """
     key = _key(owner_id)
     try:
         client = totp_rate_limit._redis_client()
         # Create the key with its TTL first so a failure between the two calls
         # can never leave a counter without expiry (a permanent lockout).
         client.set(key, 0, ex=WINDOW_SECONDS, nx=True)
-        client.incr(key)
+        count = client.incr(key)
     except Exception as exc:
         logger.warning("Owner reset throttle unavailable: %s", type(exc).__name__)
         raise ThrottleUnavailable() from exc
+    return int(count) <= LIMIT
 
 
 def reset(owner_id: str) -> None:

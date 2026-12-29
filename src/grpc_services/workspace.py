@@ -22,6 +22,7 @@ from utils.email_utils import (
     send_user_invitation_email,
     send_workspace_invitation_email,
 )
+from services.security_management import security_managed_ids
 from services.email_service import EmailService, create_email_service
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
@@ -207,16 +208,13 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
         return company_pb2.SetWorkspaceVisibilityResponse(workspace=summary)
 
     @staticmethod
-    def _workspace_member(membership, workspace):
+    def _workspace_member(membership, resettable: bool):
         return company_pb2.WorkspaceMember(
             user_id=str(membership.user_id),
             email=membership.user.email,
             role=membership.role.value,
-            # Only managed members (home workspace here) can be reset by the owner.
-            security_resettable=(
-                membership.user_id != workspace.owner_id
-                and membership.user.workspace_id == workspace.id
-            ),
+            # See services.security_management for who counts as managed.
+            security_resettable=resettable,
         )
 
     @with_identity(verified_only=True)
@@ -512,12 +510,18 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 ):
                     return None
                 workspace = db.get(Workspace, workspace_id)
-                return [
-                    self._workspace_member(member, workspace)
-                    for member in db.query(WorkspaceMembership)
+                members = (
+                    db.query(WorkspaceMembership)
                     .options(joinedload(WorkspaceMembership.user))
                     .filter(WorkspaceMembership.workspace_id == workspace_id)
                     .all()
+                )
+                managed = security_managed_ids(
+                    db, workspace, [m.user_id for m in members]
+                )
+                return [
+                    self._workspace_member(member, member.user_id in managed)
+                    for member in members
                 ]
 
         members = await asyncio.to_thread(load)
@@ -566,7 +570,9 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                         {"workspace_name": company.name, "role": request.role},
                         company.id,
                     )
-                result = self._workspace_member(member, company)
+                result = self._workspace_member(
+                    member, bool(security_managed_ids(db, company, [target_id]))
+                )
                 db.commit()
                 return result, None
 

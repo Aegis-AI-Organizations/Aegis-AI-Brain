@@ -91,6 +91,9 @@ COL users.is_active boolean null=YES def=true
 COL users.name character varying(255) null=YES def=-
 COL users.password_hash character varying(255) null=NO def=-
 COL users.role USER-DEFINED null=NO def='viewer'::user_role
+COL users.totp_enabled_at timestamp with time zone null=YES def=-
+COL users.totp_last_used_step integer null=YES def=-
+COL users.totp_secret_encrypted bytea null=YES def=-
 COL users.workspace_id uuid null=YES def=-
 COL vulnerabilities.description text null=YES def=-
 COL vulnerabilities.discovered_at timestamp with time zone null=YES def=CURRENT_TIMESTAMP

@@ -40,6 +40,8 @@ from services import (
     webauthn_service,
 )
 from models.webauthn_credential import WebauthnCredential
+from services import owner_reset_rate_limit
+from services.security_management import is_security_managed_by
 from services.totp_rate_limit import is_totp_locked, register_totp_failure
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
@@ -47,7 +49,7 @@ from utils.token_utils import (
     generate_opaque_token,
     hash_token,
 )
-from utils.email_utils import send_password_reset_email
+from utils.email_utils import send_password_reset_email, send_security_reset_email
 from utils.device_utils import parse_user_agent
 from utils.geoip_utils import lookup_geoip
 from services.session_revocation import mark_session_revoked
@@ -1362,6 +1364,201 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             return auth_pb2.DisableTotpResponse(success=False)
 
         return auth_pb2.DisableTotpResponse(success=True)
+
+    def _reset_member_security_db_sync(
+        self,
+        owner_id: str,
+        workspace_id: str,
+        target_id: str,
+        owner_password: str,
+        ip_address: str | None,
+    ) -> tuple[AuthErrorCode, dict | None]:
+        """Wipe a managed member's 2FA in one transaction (see ResetMemberSecurity).
+
+        Returns (code, email_data); email_data is only set on SUCCESS.
+        """
+        owner_uuid = uuid.UUID(owner_id)
+        target_uuid = uuid.UUID(target_id)
+        with self.session_factory() as db:
+            try:
+                workspace = (
+                    db.query(Workspace)
+                    .filter(Workspace.id == uuid.UUID(workspace_id))
+                    .with_for_update()
+                    .first()
+                )
+                if (
+                    not workspace
+                    or workspace.visibility != "shared"
+                    or workspace.owner_id != owner_uuid
+                ):
+                    return AuthErrorCode.FORBIDDEN, None
+
+                # Atomic: every attempt is counted BEFORE the password is
+                # checked, so parallel requests cannot all slip under the limit.
+                # The counter is only cleared by a completed reset.
+                try:
+                    allowed = owner_reset_rate_limit.acquire_attempt(owner_id)
+                except owner_reset_rate_limit.ThrottleUnavailable:
+                    return AuthErrorCode.UNAVAILABLE, None
+                if not allowed:
+                    return AuthErrorCode.RATE_LIMITED, None
+
+                owner = db.get(User, owner_uuid)
+                if not owner or not verify_password(
+                    owner_password, owner.password_hash
+                ):
+                    return AuthErrorCode.INVALID_CREDENTIALS, None
+
+                if target_uuid == owner_uuid:
+                    return AuthErrorCode.INVALID_INPUT, None
+                # One NOT_FOUND for unknown, non-member and unmanaged accounts
+                # (see services.security_management for the rule).
+                membership = db.get(WorkspaceMembership, (target_uuid, workspace.id))
+                if membership is None:
+                    return AuthErrorCode.NOT_FOUND, None
+                if membership.role == UserRole.owner:
+                    return AuthErrorCode.INVALID_INPUT, None
+                if not is_security_managed_by(db, target_uuid, workspace.id):
+                    return AuthErrorCode.NOT_FOUND, None
+                target = (
+                    db.query(User)
+                    .filter(User.id == target_uuid)
+                    .with_for_update()
+                    .first()
+                )
+                if target is None:
+                    return AuthErrorCode.NOT_FOUND, None
+
+                target.totp_secret_encrypted = None
+                target.totp_enabled_at = None
+                target.totp_last_used_step = None
+                db.execute(
+                    delete(WebauthnCredential).where(
+                        WebauthnCredential.user_id == target_uuid
+                    )
+                )
+                db.execute(
+                    delete(RecoveryCode).where(RecoveryCode.user_id == target_uuid)
+                )
+                self._revoke_sessions_sync(db, target_id, None, "security_reset")
+                # Legacy refresh tokens predating sessions have no session to kill.
+                db.query(RefreshToken).filter(
+                    RefreshToken.user_id == target_uuid,
+                    RefreshToken.session_id.is_(None),
+                    RefreshToken.revoked == False,  # noqa: E712
+                ).update({"revoked": True}, synchronize_session=False)
+                reset_at = datetime.now(timezone.utc)
+                db.add(
+                    AuditLog(
+                        user_id=owner_uuid,
+                        workspace_id=workspace.id,
+                        action="security.reset_by_owner",
+                        target_type="user",
+                        target_id=target_id,
+                        ip_address=_sanitize_ip(ip_address),
+                    )
+                )
+                email_data = {
+                    "email": target.email,
+                    "name": (target.name or "").strip() or target.email.split("@")[0],
+                    "workspace_name": workspace.name,
+                    "reset_at": reset_at,
+                }
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("Database error during member security reset")
+                return AuthErrorCode.DB_ERROR, None
+
+        # Completed reset: only now is the owner's counter cleared. Best effort,
+        # the reset is committed and the key expires on its own.
+        try:
+            owner_reset_rate_limit.reset(owner_id)
+        except owner_reset_rate_limit.ThrottleUnavailable:
+            pass
+        return AuthErrorCode.SUCCESS, email_data
+
+    @with_identity(verified_only=True)
+    async def ResetMemberSecurity(
+        self, request: auth_pb2.ResetMemberSecurityRequest, context, identity
+    ) -> auth_pb2.ResetMemberSecurityResponse:
+        """Owner wipes a managed member's TOTP, passkeys and recovery codes."""
+        fail = auth_pb2.ResetMemberSecurityResponse(success=False)
+        try:
+            owner_id = str(uuid.UUID(identity["user_id"]))
+            workspace_id = str(uuid.UUID(identity["workspace_id"]))
+            target_id = str(uuid.UUID(request.user_id))
+        except (ValueError, KeyError, TypeError):
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("Invalid user id")
+            return fail
+
+        ip_address, _ = self._extract_client_metadata(context)
+        try:
+            code, email_data = await asyncio.to_thread(
+                self._reset_member_security_db_sync,
+                owner_id,
+                workspace_id,
+                target_id,
+                request.owner_password,
+                ip_address,
+            )
+        except Exception:
+            logger.exception("Unexpected error in ResetMemberSecurity RPC")
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return fail
+
+        outcomes = {
+            AuthErrorCode.RATE_LIMITED: (
+                grpc.StatusCode.RESOURCE_EXHAUSTED,
+                "Too many failed attempts, try again later",
+            ),
+            AuthErrorCode.UNAVAILABLE: (
+                grpc.StatusCode.UNAVAILABLE,
+                "Service temporarily unavailable",
+            ),
+            AuthErrorCode.FORBIDDEN: (
+                grpc.StatusCode.PERMISSION_DENIED,
+                "Only the workspace owner can do this",
+            ),
+            AuthErrorCode.INVALID_CREDENTIALS: (
+                grpc.StatusCode.UNAUTHENTICATED,
+                "Invalid password",
+            ),
+            AuthErrorCode.INVALID_INPUT: (
+                grpc.StatusCode.FAILED_PRECONDITION,
+                "This member's security cannot be reset",
+            ),
+            AuthErrorCode.NOT_FOUND: (
+                grpc.StatusCode.NOT_FOUND,
+                "Member not found",
+            ),
+        }
+        if code in outcomes:
+            status, details = outcomes[code]
+            context.set_code(status)
+            context.set_details(details)
+            return fail
+        if code != AuthErrorCode.SUCCESS or email_data is None:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return fail
+
+        # The reset is committed: a mail failure must not turn it into an error.
+        try:
+            await asyncio.to_thread(
+                send_security_reset_email,
+                to=email_data["email"],
+                user_name=email_data["name"],
+                workspace_name=email_data["workspace_name"],
+                reset_at=email_data["reset_at"],
+                email_service=self.email_service,
+            )
+        except Exception as exc:
+            logger.warning("Security reset email not sent: %s", type(exc).__name__)
+        return auth_pb2.ResetMemberSecurityResponse(success=True)
 
     def _regenerate_recovery_codes_db_sync(
         self,

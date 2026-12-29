@@ -64,3 +64,16 @@ def test_user_totp_migration_adds_columns():
     assert '"totp_secret_encrypted", sa.LargeBinary(), nullable=True' in migration
     assert '"totp_enabled_at", sa.DateTime(timezone=True), nullable=True' in migration
     assert '"totp_last_used_step", sa.Integer(), nullable=True' in migration
+
+
+def test_recovery_codes_migration_creates_table():
+    migration = Path("alembic/versions/20261229_0001_recovery_codes.py").read_text()
+
+    assert 'revision = "20261229_0001"' in migration
+    assert 'down_revision = "20261228_0001"' in migration
+    assert '"recovery_codes"' in migration
+    assert '"code_hash", sa.String(64), nullable=False' in migration
+    assert '"used_at", sa.DateTime(timezone=True), nullable=True' in migration
+    assert 'ondelete="CASCADE"' in migration
+    assert '"ix_recovery_codes_user_hash"' in migration
+    assert "unique=True" in migration

@@ -212,6 +212,61 @@ async def test_login_invalid_credentials_writes_audit_log(auth_service, mock_db)
     mock_db.commit.assert_called_once()
 
 
+def _login_user_with_totp():
+    user = _login_user()
+    user.totp_enabled_at = datetime.now(timezone.utc)
+    return user
+
+
+@pytest.mark.asyncio
+async def test_login_with_totp_enabled_returns_challenge_not_tokens(
+    auth_service, mock_db
+):
+    user = _login_user_with_totp()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    context = MagicMock()
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+
+    response = await auth_service.Login(request, context)
+
+    assert response.requires_totp is True
+    assert response.access_token == ""
+    assert response.refresh_token == ""
+    assert response.mfa_token != ""
+
+
+@pytest.mark.asyncio
+async def test_login_with_totp_enabled_does_not_create_a_session(auth_service, mock_db):
+    user = _login_user_with_totp()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    context = MagicMock()
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+
+    await auth_service.Login(request, context)
+
+    mock_db.add.assert_not_called()
+    mock_db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_login_with_totp_enabled_mfa_token_has_expected_claims(
+    auth_service, mock_db
+):
+    from config.config import JWT_SECRET
+
+    user = _login_user_with_totp()
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    context = MagicMock()
+    request = auth_pb2.LoginRequest(email="a@b.com", password="pw")
+
+    response = await auth_service.Login(request, context)
+
+    payload = jwt.decode(response.mfa_token, JWT_SECRET, algorithms=["HS256"])
+    assert payload["typ"] == "mfa_challenge"
+    assert payload["sub"] == str(user.id)
+    assert "jti" in payload
+
+
 @pytest.mark.asyncio
 async def test_refresh_success(auth_service, mock_db):
     user = User(
@@ -1619,3 +1674,34 @@ async def test_register_backfills_pending_invitations():
             "invited_by_email": "owner@example.com",
         }
     engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# GetMe / totp_enabled
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_me_reports_totp_enabled_state(auth_service, mock_db):
+    enabled_user = _active_user()
+    enabled_user.totp_enabled_at = datetime.now(timezone.utc)
+    disabled_user = _active_user()
+    assert disabled_user.totp_enabled_at is None
+
+    with patch("grpc_services.utils.get_identity") as mock_get_id:
+        mock_get_id.return_value = _identity(enabled_user.id)
+        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = enabled_user
+        mock_db.get.return_value = enabled_user.workspace
+        enabled_response = await auth_service.GetMe(
+            auth_pb2.GetMeRequest(), MagicMock()
+        )
+
+        mock_get_id.return_value = _identity(disabled_user.id)
+        mock_db.query.return_value.options.return_value.filter.return_value.first.return_value = disabled_user
+        mock_db.get.return_value = disabled_user.workspace
+        disabled_response = await auth_service.GetMe(
+            auth_pb2.GetMeRequest(), MagicMock()
+        )
+
+    assert enabled_response.totp_enabled is True
+    assert disabled_response.totp_enabled is False

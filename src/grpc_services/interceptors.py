@@ -144,19 +144,24 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
             if token:
                 try:
                     payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-                    identity = None
-                    if payload.get("sub") and payload.get("workspace_id"):
-                        identity = await asyncio.to_thread(
-                            self._resolve_identity, payload
-                        )
-                    if identity:
-                        verified_identity.set(identity)
-                        is_authenticated = True
-                        logger.debug(
-                            f"Identity verified for user: {identity['user_id']}"
+                    if payload.get("typ") == "mfa_challenge":
+                        logger.warning(
+                            "Rejected mfa_challenge token presented as a bearer token."
                         )
                     else:
-                        logger.warning("JWT missing required identity claims.")
+                        identity = None
+                        if payload.get("sub") and payload.get("workspace_id"):
+                            identity = await asyncio.to_thread(
+                                self._resolve_identity, payload
+                            )
+                        if identity:
+                            verified_identity.set(identity)
+                            is_authenticated = True
+                            logger.debug(
+                                f"Identity verified for user: {identity['user_id']}"
+                            )
+                        else:
+                            logger.warning("JWT missing required identity claims.")
                 except jwt.ExpiredSignatureError:
                     logger.warning("Expired JWT token received.")
                 except jwt.InvalidTokenError as e:

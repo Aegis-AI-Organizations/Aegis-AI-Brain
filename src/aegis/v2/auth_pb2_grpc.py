@@ -95,6 +95,11 @@ class AuthServiceStub(object):
                 request_serializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsResponse.FromString,
                 _registered_method=True)
+        self.ResetMemberSecurity = channel.unary_unary(
+                '/aegis.v2.AuthService/ResetMemberSecurity',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityResponse.FromString,
+                _registered_method=True)
         self.StartTotpEnrollment = channel.unary_unary(
                 '/aegis.v2.AuthService/StartTotpEnrollment',
                 request_serializer=aegis_dot_v2_dot_auth__pb2.StartTotpEnrollmentRequest.SerializeToString,
@@ -266,6 +271,13 @@ class AuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ResetMemberSecurity(self, request, context):
+        """ResetMemberSecurity lets a workspace owner wipe a managed member's TOTP, passkeys and recovery codes.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def StartTotpEnrollment(self, request, context):
         """StartTotpEnrollment generates a new TOTP secret and otpauth URI for the authenticated user.
         """
@@ -425,6 +437,11 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     servicer.RevokeOtherSessions,
                     request_deserializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsRequest.FromString,
                     response_serializer=aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsResponse.SerializeToString,
+            ),
+            'ResetMemberSecurity': grpc.unary_unary_rpc_method_handler(
+                    servicer.ResetMemberSecurity,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityResponse.SerializeToString,
             ),
             'StartTotpEnrollment': grpc.unary_unary_rpc_method_handler(
                     servicer.StartTotpEnrollment,
@@ -915,6 +932,33 @@ class AuthService(object):
             '/aegis.v2.AuthService/RevokeOtherSessions',
             aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsRequest.SerializeToString,
             aegis_dot_v2_dot_auth__pb2.RevokeOtherSessionsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ResetMemberSecurity(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/ResetMemberSecurity',
+            aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityResponse.FromString,
             options,
             channel_credentials,
             insecure,

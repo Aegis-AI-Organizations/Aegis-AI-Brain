@@ -11,6 +11,10 @@ if not os.getenv("JWT_SECRET"):
     os.environ["JWT_SECRET"] = "ci-test-secret-should-not-be-used-in-prod"
 if not os.getenv("TOTP_ENCRYPTION_KEY"):
     os.environ["TOTP_ENCRYPTION_KEY"] = "lF8BS1CIEsXITw13JvAXp5nOG5sCAKlggK_Mq7emo7g="
+if not os.getenv("WEBAUTHN_RP_ID"):
+    os.environ["WEBAUTHN_RP_ID"] = "localhost"
+if not os.getenv("WEBAUTHN_ORIGINS"):
+    os.environ["WEBAUTHN_ORIGINS"] = "http://localhost:3000,http://localhost"
 if not os.getenv("POSTGRES_PASSWORD"):
     os.environ["POSTGRES_PASSWORD"] = "dummy-password-for-tests"
 

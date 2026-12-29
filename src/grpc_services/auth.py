@@ -1,6 +1,7 @@
 import enum
 import hashlib
 import ipaddress
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -32,7 +33,13 @@ from utils.auth_utils import verify_password, hash_password
 from utils.totp_crypto import encrypt_secret
 from utils.totp_verify import verify_and_consume_totp_code
 from models.recovery_code import RecoveryCode
-from services import recovery_codes
+from services import (
+    passkey_rate_limit,
+    recovery_codes,
+    webauthn_challenges,
+    webauthn_service,
+)
+from models.webauthn_credential import WebauthnCredential
 from services.totp_rate_limit import is_totp_locked, register_totp_failure
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
@@ -53,6 +60,8 @@ logger = logging.getLogger(__name__)
 REFRESH_TOKEN_TTL = timedelta(days=7)
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
+PASSKEY_NAME_MAX_LEN = 100  # WebauthnCredential.name is String(100)
+CREDENTIAL_ID_MAX_LEN = 512  # WebauthnCredential.credential_id is String(512)
 
 
 def _is_totp_code_format(value: str) -> bool:
@@ -85,6 +94,9 @@ class AuthErrorCode(enum.Enum):
     FORBIDDEN = 8
     REQUIRES_TOTP = 9
     RATE_LIMITED = 10
+    UNAVAILABLE = 11
+    NOT_FOUND = 12
+    ALREADY_EXISTS = 13
 
 
 class AuthService(auth_pb2_grpc.AuthServiceServicer):
@@ -327,6 +339,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             access_token=result[0], refresh_token=result[1]
         )
 
+    @staticmethod
+    def _account_check(user: User) -> AuthErrorCode | None:
+        """Account-state checks shared by every login path (password and passkey).
+        Returns the error to report, or None when the account may log in."""
+        if not user.is_active:
+            return AuthErrorCode.USER_INACTIVE
+        return None
+
     def _login_db_sync(
         self,
         request: auth_pb2.LoginRequest,
@@ -355,10 +375,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     logger.exception("Failed to write login.failed audit log")
                 return None, AuthErrorCode.INVALID_CREDENTIALS
 
-            if not user.is_active:
-                return None, AuthErrorCode.USER_INACTIVE
+            account_error = self._account_check(user)
+            if account_error is not None:
+                return None, account_error
 
+            methods = []
             if user.totp_enabled_at is not None:
+                methods.append("totp")
+            if self._passkey_count(db, user.id) > 0:
+                methods.append("passkey")
+            if methods:
                 mfa_token = jwt.encode(
                     {
                         "sub": str(user.id),
@@ -369,7 +395,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     JWT_SECRET,
                     algorithm="HS256",
                 )
-                return mfa_token, AuthErrorCode.REQUIRES_TOTP
+                return (mfa_token, methods), AuthErrorCode.REQUIRES_TOTP
 
             try:
                 access_token, raw_refresh_token = self._create_session_tokens(
@@ -716,8 +742,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             return auth_pb2.LoginResponse()
 
         if code == AuthErrorCode.REQUIRES_TOTP:
-            mfa_token = result
-            return auth_pb2.LoginResponse(requires_totp=True, mfa_token=mfa_token)
+            mfa_token, methods = result
+            return auth_pb2.LoginResponse(
+                requires_totp="totp" in methods,
+                mfa_token=mfa_token,
+                mfa_methods=methods,
+            )
 
         if code != AuthErrorCode.SUCCESS:
             if code == AuthErrorCode.INVALID_CREDENTIALS:
@@ -873,8 +903,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "totp_enabled": user.totp_enabled_at is not None,
                 "recovery_codes_remaining": 0,
                 "recovery_codes_generated": False,
+                "passkey_count": self._passkey_count(db, user.id),
             }
-            if user.totp_enabled_at is not None:
+            if user.totp_enabled_at is not None or user_data["passkey_count"] > 0:
                 user_data["recovery_codes_remaining"] = recovery_codes.remaining_count(
                     db, user.id
                 )
@@ -919,6 +950,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             totp_enabled=user["totp_enabled"],
             recovery_codes_remaining=user["recovery_codes_remaining"],
             recovery_codes_generated=user["recovery_codes_generated"],
+            passkey_count=user["passkey_count"],
         )
 
     def _logout_db_sync(self, refresh_token: str) -> AuthErrorCode:
@@ -1254,7 +1286,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         workspace_id: str | None = None,
     ) -> AuthErrorCode:
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
+            user = (
+                db.query(User)
+                .filter(User.id == uuid.UUID(user_id))
+                .with_for_update()
+                .first()
+            )
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND
             if user.totp_secret_encrypted is None:
@@ -1268,7 +1305,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 user.totp_secret_encrypted = None
                 user.totp_enabled_at = None
                 user.totp_last_used_step = None
-                db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
+                # Codes live while any second factor remains (a passkey).
+                if self._passkey_count(db, user.id) == 0:
+                    db.execute(
+                        delete(RecoveryCode).where(RecoveryCode.user_id == user.id)
+                    )
                 self._revoke_sessions_sync(
                     db, user_id, current_session_id, "totp_disabled"
                 )
@@ -1333,11 +1374,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND, []
-            if user.totp_enabled_at is None or user.totp_secret_encrypted is None:
+            totp_active = (
+                user.totp_enabled_at is not None
+                and user.totp_secret_encrypted is not None
+            )
+            if not totp_active and self._passkey_count(db, user.id) == 0:
                 return AuthErrorCode.INVALID_INPUT, []
             if not verify_password(password, user.password_hash):
                 return AuthErrorCode.INVALID_CREDENTIALS, []
-            if not verify_and_consume_totp_code(user, code):
+            # A passkey-only account has no TOTP code to give: password suffices.
+            if totp_active and not verify_and_consume_totp_code(user, code):
                 return AuthErrorCode.INVALID_TOKEN, []
 
             try:
@@ -1373,7 +1419,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             context.set_details("User not found")
         elif code == AuthErrorCode.INVALID_INPUT:
             context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
-            context.set_details("TOTP is not enabled")
+            context.set_details("No second factor is enabled")
         elif code == AuthErrorCode.INVALID_CREDENTIALS:
             context.set_code(grpc.StatusCode.UNAUTHENTICATED)
             context.set_details("Invalid password")
@@ -1385,6 +1431,598 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         else:
             return auth_pb2.RegenerateRecoveryCodesResponse(recovery_codes=codes)
         return auth_pb2.RegenerateRecoveryCodesResponse()
+
+    # ------------------------------------------------------------------
+    # Passkeys (registration, list, delete)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _passkey_count(db, user_id) -> int:
+        return (
+            db.query(func.count(WebauthnCredential.id))
+            .filter(WebauthnCredential.user_id == user_id)
+            .scalar()
+            or 0
+        )
+
+    @staticmethod
+    def _passkey_info(cred: WebauthnCredential) -> auth_pb2.PasskeyInfo:
+        def _utc(value):
+            if value is not None and value.tzinfo is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value
+
+        info = auth_pb2.PasskeyInfo(id=str(cred.id), name=cred.name)
+        if cred.created_at:
+            info.created_at.FromDatetime(_utc(cred.created_at))
+        if cred.last_used_at:
+            info.last_used_at.FromDatetime(_utc(cred.last_used_at))
+        return info
+
+    @staticmethod
+    def _registration_challenge_id(user_id: str) -> str:
+        # One pending registration per user; bound to the caller by construction.
+        return f"reg-{uuid.UUID(user_id).hex}"
+
+    def _start_passkey_registration_db_sync(self, user_id: str, password: str):
+        with self.session_factory() as db:
+            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
+            if not user:
+                return AuthErrorCode.USER_NOT_FOUND, ""
+            if not verify_password(password, user.password_hash):
+                return AuthErrorCode.INVALID_CREDENTIALS, ""
+            existing = (
+                db.query(WebauthnCredential)
+                .filter(WebauthnCredential.user_id == user.id)
+                .all()
+            )
+            options_json, challenge = webauthn_service.registration_options(
+                user, existing
+            )
+            try:
+                webauthn_challenges.store(
+                    "register",
+                    {
+                        "user_id": str(user.id),
+                        "challenge": webauthn_service.credential_id_to_str(challenge),
+                    },
+                    challenge_id=self._registration_challenge_id(user_id),
+                )
+            except webauthn_challenges.ChallengeStoreUnavailable:
+                return AuthErrorCode.UNAVAILABLE, ""
+            return AuthErrorCode.SUCCESS, options_json
+
+    @with_identity(verified_only=True)
+    async def StartPasskeyRegistration(
+        self, request: auth_pb2.StartPasskeyRegistrationRequest, context, identity
+    ) -> auth_pb2.StartPasskeyRegistrationResponse:
+        try:
+            code, options_json = await asyncio.to_thread(
+                self._start_passkey_registration_db_sync,
+                identity["user_id"],
+                request.password,
+            )
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in StartPasskeyRegistration RPC: %s",
+                type(exc).__name__,
+            )
+            code, options_json = AuthErrorCode.DB_ERROR, ""
+        if code == AuthErrorCode.USER_NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("User not found")
+        elif code == AuthErrorCode.INVALID_CREDENTIALS:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Invalid password")
+        elif code == AuthErrorCode.UNAVAILABLE:
+            context.set_code(grpc.StatusCode.UNAVAILABLE)
+            context.set_details("Passkeys are temporarily unavailable")
+        elif code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+        else:
+            return auth_pb2.StartPasskeyRegistrationResponse(options_json=options_json)
+        return auth_pb2.StartPasskeyRegistrationResponse()
+
+    def _finish_passkey_registration_db_sync(
+        self,
+        user_id: str,
+        credential_json: str,
+        name: str,
+        workspace_id: str | None,
+    ):
+        """Returns (code, passkey_info | None, recovery_codes)."""
+        clean_name = (name or "").replace("\x00", "").strip() or "Passkey"
+        if len(clean_name) > PASSKEY_NAME_MAX_LEN:
+            return AuthErrorCode.INVALID_INPUT, None, []
+        try:
+            data = webauthn_challenges.consume(
+                self._registration_challenge_id(user_id), "register"
+            )
+        except webauthn_challenges.ChallengeStoreUnavailable:
+            return AuthErrorCode.UNAVAILABLE, None, []
+        if not data or data.get("user_id") != user_id:
+            return AuthErrorCode.INVALID_INPUT, None, []
+        try:
+            challenge = webauthn_service.base64url_to_bytes(data["challenge"])
+            verified = webauthn_service.verify_registration(credential_json, challenge)
+        except Exception:
+            return AuthErrorCode.INVALID_INPUT, None, []
+
+        credential_id_str = webauthn_service.credential_id_to_str(
+            verified.credential_id
+        )
+        if len(credential_id_str) > CREDENTIAL_ID_MAX_LEN:
+            return AuthErrorCode.INVALID_INPUT, None, []
+        with self.session_factory() as db:
+            user = (
+                db.query(User)
+                .filter(User.id == uuid.UUID(user_id))
+                .with_for_update()
+                .first()
+            )
+            if not user:
+                return AuthErrorCode.USER_NOT_FOUND, None, []
+            try:
+                cred = WebauthnCredential(
+                    user_id=user.id,
+                    credential_id=credential_id_str,
+                    public_key=verified.public_key,
+                    sign_count=verified.sign_count,
+                    transports=verified.transports,
+                    name=clean_name,
+                )
+                db.add(cred)
+                db.flush()
+                codes: list[str] = []
+                if not recovery_codes.ever_generated(db, user.id):
+                    codes = recovery_codes.replace_codes(db, user.id)
+                db.add(
+                    AuditLog(
+                        user_id=user.id,
+                        workspace_id=uuid.UUID(workspace_id) if workspace_id else None,
+                        action="passkey.registered",
+                        target_type="passkey",
+                        target_id=str(cred.id),
+                    )
+                )
+                db.commit()
+                return AuthErrorCode.SUCCESS, self._passkey_info(cred), codes
+            except IntegrityError:
+                db.rollback()
+                return AuthErrorCode.ALREADY_EXISTS, None, []
+            except Exception as exc:
+                db.rollback()
+                logger.error("Failed to store passkey: %s", type(exc).__name__)
+                return AuthErrorCode.DB_ERROR, None, []
+
+    @with_identity(verified_only=True)
+    async def FinishPasskeyRegistration(
+        self, request: auth_pb2.FinishPasskeyRegistrationRequest, context, identity
+    ) -> auth_pb2.FinishPasskeyRegistrationResponse:
+        try:
+            code, info, codes = await asyncio.to_thread(
+                self._finish_passkey_registration_db_sync,
+                identity["user_id"],
+                request.credential_json,
+                request.name,
+                identity.get("workspace_id"),
+            )
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in FinishPasskeyRegistration RPC: %s",
+                type(exc).__name__,
+            )
+            code, info, codes = AuthErrorCode.DB_ERROR, None, []
+        if code == AuthErrorCode.USER_NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("User not found")
+        elif code == AuthErrorCode.INVALID_INPUT:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("Passkey registration failed")
+        elif code == AuthErrorCode.ALREADY_EXISTS:
+            context.set_code(grpc.StatusCode.ALREADY_EXISTS)
+            context.set_details("This passkey is already registered")
+        elif code == AuthErrorCode.UNAVAILABLE:
+            context.set_code(grpc.StatusCode.UNAVAILABLE)
+            context.set_details("Passkeys are temporarily unavailable")
+        elif code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+        else:
+            return auth_pb2.FinishPasskeyRegistrationResponse(
+                passkey=info, recovery_codes=codes
+            )
+        return auth_pb2.FinishPasskeyRegistrationResponse()
+
+    def _list_passkeys_db_sync(self, user_id: str):
+        with self.session_factory() as db:
+            creds = (
+                db.query(WebauthnCredential)
+                .filter(WebauthnCredential.user_id == uuid.UUID(user_id))
+                .order_by(WebauthnCredential.created_at.asc())
+                .all()
+            )
+            return [self._passkey_info(c) for c in creds]
+
+    @with_identity(verified_only=True)
+    async def ListPasskeys(
+        self, request: auth_pb2.ListPasskeysRequest, context, identity
+    ) -> auth_pb2.ListPasskeysResponse:
+        try:
+            infos = await asyncio.to_thread(
+                self._list_passkeys_db_sync, identity["user_id"]
+            )
+        except Exception as exc:
+            logger.error("Unexpected error in ListPasskeys RPC: %s", type(exc).__name__)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.ListPasskeysResponse()
+        return auth_pb2.ListPasskeysResponse(passkeys=infos)
+
+    def _delete_passkey_db_sync(
+        self,
+        user_id: str,
+        passkey_id: str,
+        password: str,
+        workspace_id: str | None,
+    ) -> AuthErrorCode:
+        with self.session_factory() as db:
+            # Row lock: serialises concurrent factor removals so the recovery
+            # code decision below sees the other transaction's result.
+            user = (
+                db.query(User)
+                .filter(User.id == uuid.UUID(user_id))
+                .with_for_update()
+                .first()
+            )
+            if not user:
+                return AuthErrorCode.USER_NOT_FOUND
+            if not verify_password(password, user.password_hash):
+                return AuthErrorCode.INVALID_CREDENTIALS
+            try:
+                cred_uuid = uuid.UUID(passkey_id)
+            except ValueError:
+                return AuthErrorCode.NOT_FOUND
+            cred = (
+                db.query(WebauthnCredential)
+                .filter(
+                    WebauthnCredential.id == cred_uuid,
+                    WebauthnCredential.user_id == user.id,
+                )
+                .first()
+            )
+            if cred is None:
+                return AuthErrorCode.NOT_FOUND
+            try:
+                db.delete(cred)
+                db.flush()
+                # Codes live while a second factor remains (TOTP or a passkey).
+                if (
+                    user.totp_enabled_at is None
+                    and self._passkey_count(db, user.id) == 0
+                ):
+                    db.execute(
+                        delete(RecoveryCode).where(RecoveryCode.user_id == user.id)
+                    )
+                db.add(
+                    AuditLog(
+                        user_id=user.id,
+                        workspace_id=uuid.UUID(workspace_id) if workspace_id else None,
+                        action="passkey.deleted",
+                        target_type="passkey",
+                        target_id=str(cred_uuid),
+                    )
+                )
+                db.commit()
+                return AuthErrorCode.SUCCESS
+            except Exception as exc:
+                db.rollback()
+                logger.error("Failed to delete passkey: %s", type(exc).__name__)
+                return AuthErrorCode.DB_ERROR
+
+    @with_identity(verified_only=True)
+    async def DeletePasskey(
+        self, request: auth_pb2.DeletePasskeyRequest, context, identity
+    ) -> auth_pb2.DeletePasskeyResponse:
+        try:
+            code = await asyncio.to_thread(
+                self._delete_passkey_db_sync,
+                identity["user_id"],
+                request.id,
+                request.password,
+                identity.get("workspace_id"),
+            )
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in DeletePasskey RPC: %s", type(exc).__name__
+            )
+            code = AuthErrorCode.DB_ERROR
+        if code == AuthErrorCode.USER_NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("User not found")
+        elif code == AuthErrorCode.INVALID_CREDENTIALS:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Invalid password")
+        elif code == AuthErrorCode.NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("Passkey not found")
+        elif code != AuthErrorCode.SUCCESS:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+        else:
+            return auth_pb2.DeletePasskeyResponse(success=True)
+        return auth_pb2.DeletePasskeyResponse(success=False)
+
+    # ------------------------------------------------------------------
+    # Passkey login (second factor and passwordless)
+    # ------------------------------------------------------------------
+
+    _LOGIN_PURPOSES = frozenset({"login", "mfa"})
+
+    @staticmethod
+    def _decode_mfa_token(token: str):
+        """Return (jti, user_uuid) for a valid mfa_token, else None."""
+        try:
+            payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+            if payload.get("typ") != "mfa_challenge":
+                return None
+            return str(payload["jti"]), uuid.UUID(payload["sub"])
+        except (jwt.PyJWTError, ValueError, TypeError, KeyError):
+            return None
+
+    def _start_passkey_login_mfa_sync(self, mfa_token: str):
+        decoded = self._decode_mfa_token(mfa_token)
+        if decoded is None:
+            return None, AuthErrorCode.INVALID_TOKEN
+        jti, user_uuid = decoded
+        if is_totp_locked(jti):
+            return None, AuthErrorCode.RATE_LIMITED
+        with self.session_factory() as db:
+            credentials = (
+                db.query(WebauthnCredential)
+                .filter(WebauthnCredential.user_id == user_uuid)
+                .all()
+            )
+            if not credentials:
+                return None, AuthErrorCode.INVALID_INPUT
+            options_json, challenge = webauthn_service.authentication_options(
+                credentials, require_uv=False
+            )
+        try:
+            challenge_id = webauthn_challenges.store(
+                "mfa",
+                {
+                    "challenge": webauthn_service.credential_id_to_str(challenge),
+                    "jti": jti,
+                    "user_id": str(user_uuid),
+                },
+            )
+        except webauthn_challenges.ChallengeStoreUnavailable:
+            return None, AuthErrorCode.UNAVAILABLE
+        return (challenge_id, options_json), AuthErrorCode.SUCCESS
+
+    def _start_passkey_login_sync(self, request, ip_address: str | None):
+        if request.mfa_token:
+            return self._start_passkey_login_mfa_sync(request.mfa_token)
+        try:
+            if not passkey_rate_limit.allow_passkey_login_start(ip_address):
+                return None, AuthErrorCode.RATE_LIMITED
+        except passkey_rate_limit.ThrottleUnavailable:
+            return None, AuthErrorCode.UNAVAILABLE
+        options_json, challenge = webauthn_service.authentication_options(
+            None, require_uv=True
+        )
+        try:
+            challenge_id = webauthn_challenges.store(
+                "login",
+                {"challenge": webauthn_service.credential_id_to_str(challenge)},
+            )
+        except webauthn_challenges.ChallengeStoreUnavailable:
+            return None, AuthErrorCode.UNAVAILABLE
+        return (challenge_id, options_json), AuthErrorCode.SUCCESS
+
+    async def StartPasskeyLogin(
+        self, request: auth_pb2.StartPasskeyLoginRequest, context
+    ) -> auth_pb2.StartPasskeyLoginResponse:
+        """Issues WebAuthn login options (passwordless, or limited to the
+        mfa_token's user)."""
+        ip_address, _ = self._extract_client_metadata(context)
+        ip_address = _sanitize_ip(ip_address)
+        try:
+            result, code = await asyncio.to_thread(
+                self._start_passkey_login_sync, request, ip_address
+            )
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in StartPasskeyLogin RPC: %s", type(exc).__name__
+            )
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.StartPasskeyLoginResponse()
+
+        if code == AuthErrorCode.SUCCESS:
+            challenge_id, options_json = result
+            return auth_pb2.StartPasskeyLoginResponse(
+                challenge_id=challenge_id, options_json=options_json
+            )
+        if code == AuthErrorCode.RATE_LIMITED:
+            context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+            context.set_details("Too many attempts")
+        elif code == AuthErrorCode.UNAVAILABLE:
+            context.set_code(grpc.StatusCode.UNAVAILABLE)
+            context.set_details("Passkeys are temporarily unavailable")
+        elif code == AuthErrorCode.INVALID_TOKEN:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Invalid or expired MFA token")
+        else:
+            context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+            context.set_details("No passkey available")
+        return auth_pb2.StartPasskeyLoginResponse()
+
+    @staticmethod
+    def _passkey_credential_id(credential_json: str) -> str | None:
+        try:
+            raw = json.loads(credential_json)
+            value = raw.get("rawId") or raw.get("id")
+        except Exception:
+            return None
+        return value if isinstance(value, str) and value else None
+
+    @staticmethod
+    def _record_passkey_failure(db, user_id, ip_address) -> None:
+        try:
+            db.add(
+                AuditLog(
+                    action="login.passkey_failed",
+                    user_id=user_id,
+                    workspace_id=None,
+                    target_type="user",
+                    target_id=str(user_id) if user_id else None,
+                    ip_address=ip_address,
+                )
+            )
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            logger.error(
+                "Failed to write login.passkey_failed audit log: %s", type(exc).__name__
+            )
+
+    def _finish_passkey_login_db_sync(
+        self,
+        request: auth_pb2.FinishPasskeyLoginRequest,
+        ip_address: str | None,
+        user_agent: str | None,
+    ):
+        ip_address = _sanitize_ip(ip_address)
+        try:
+            consumed = webauthn_challenges.consume_any(
+                request.challenge_id, self._LOGIN_PURPOSES
+            )
+        except webauthn_challenges.ChallengeStoreUnavailable:
+            return None, AuthErrorCode.UNAVAILABLE
+        if consumed is None:
+            return None, AuthErrorCode.INVALID_CREDENTIALS
+        purpose, data = consumed
+        mfa_mode = purpose == "mfa"
+        jti = data.get("jti") if mfa_mode else None
+
+        if mfa_mode:
+            if not isinstance(jti, str) or not jti:
+                return None, AuthErrorCode.INVALID_CREDENTIALS
+            if is_totp_locked(jti):
+                return None, AuthErrorCode.RATE_LIMITED
+
+        def _fail(db=None, user_id=None):
+            if mfa_mode:
+                try:
+                    register_totp_failure(jti)
+                except Exception:
+                    logger.warning("Failed to register passkey failure counter")
+            if db is not None:
+                self._record_passkey_failure(db, user_id, ip_address)
+            return None, AuthErrorCode.INVALID_CREDENTIALS
+
+        with self.session_factory() as db:
+            try:
+                challenge = webauthn_service.base64url_to_bytes(data["challenge"])
+                credential_id = self._passkey_credential_id(request.credential_json)
+                if credential_id is None:
+                    return _fail()
+                credential = (
+                    db.query(WebauthnCredential)
+                    .filter(WebauthnCredential.credential_id == credential_id)
+                    .first()
+                )
+                if credential is None:
+                    return _fail()
+                if mfa_mode and str(credential.user_id) != data.get("user_id"):
+                    return _fail(db, credential.user_id)
+                user = db.query(User).filter(User.id == credential.user_id).first()
+                if user is None:
+                    return _fail()
+                try:
+                    new_count = webauthn_service.verify_authentication(
+                        request.credential_json,
+                        challenge,
+                        credential,
+                        require_uv=not mfa_mode,
+                    )
+                except webauthn_service.WebauthnVerificationError:
+                    return _fail(db, user.id)
+                if self._account_check(user) is not None:
+                    return _fail(db, user.id)
+            except Exception as exc:
+                db.rollback()
+                logger.error(
+                    "Unexpected error verifying a passkey login: %s", type(exc).__name__
+                )
+                return _fail()
+
+            try:
+                credential.sign_count = new_count
+                credential.last_used_at = datetime.now(timezone.utc)
+                access_token, raw_refresh_token = self._create_session_tokens(
+                    db, user, ip_address, user_agent
+                )
+                db.add(
+                    AuditLog(
+                        action="login.passkey_success",
+                        user_id=user.id,
+                        workspace_id=user.workspace_id,
+                        target_type="user",
+                        target_id=str(user.id),
+                        ip_address=ip_address,
+                    )
+                )
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                logger.error(
+                    "Database error during passkey login for user ID: %s (%s)",
+                    user.id,
+                    type(exc).__name__,
+                )
+                return None, AuthErrorCode.DB_ERROR
+            return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
+
+    async def FinishPasskeyLogin(
+        self, request: auth_pb2.FinishPasskeyLoginRequest, context
+    ) -> auth_pb2.FinishPasskeyLoginResponse:
+        """Verifies a WebAuthn assertion and opens a session. Every
+        verification failure is one generic UNAUTHENTICATED."""
+        ip_address, user_agent = self._extract_client_metadata(context)
+        try:
+            result, code = await asyncio.to_thread(
+                self._finish_passkey_login_db_sync, request, ip_address, user_agent
+            )
+        except Exception as exc:
+            logger.error(
+                "Unexpected error in FinishPasskeyLogin RPC: %s", type(exc).__name__
+            )
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.FinishPasskeyLoginResponse()
+
+        if code == AuthErrorCode.SUCCESS:
+            access_token, refresh_token = result
+            return auth_pb2.FinishPasskeyLoginResponse(
+                access_token=access_token, refresh_token=refresh_token
+            )
+        if code == AuthErrorCode.RATE_LIMITED:
+            context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+            context.set_details("Too many attempts")
+        elif code == AuthErrorCode.UNAVAILABLE:
+            context.set_code(grpc.StatusCode.UNAVAILABLE)
+            context.set_details("Passkeys are temporarily unavailable")
+        elif code == AuthErrorCode.DB_ERROR:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal authentication error")
+        else:
+            context.set_code(grpc.StatusCode.UNAUTHENTICATED)
+            context.set_details("Passkey authentication failed")
+        return auth_pb2.FinishPasskeyLoginResponse()
 
     def _verify_totp_login_db_sync(
         self,
@@ -1418,7 +2056,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             submitted = request.code or ""
             used_recovery_code = False
             if _is_totp_code_format(submitted):
-                verified = verify_and_consume_totp_code(user, submitted)
+                # A passkey-only account has no TOTP secret: nothing to verify.
+                verified = bool(
+                    user.totp_secret_encrypted
+                    and verify_and_consume_totp_code(user, submitted)
+                )
             else:
                 # Not a 6-digit value: treat as a recovery code. Never logged.
                 try:

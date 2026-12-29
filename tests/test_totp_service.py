@@ -33,6 +33,13 @@ class _FakeRedis:
     def expire(self, key, seconds):
         return True
 
+    def set(self, key, value, ex=None):
+        self.data[key] = value
+        return True
+
+    def getdel(self, key):
+        return self.data.pop(key, None)
+
 
 @pytest.fixture(autouse=True)
 def _fake_redis():
@@ -252,6 +259,7 @@ async def test_disable_totp_requires_both_correct(auth_service, mock_db):
     user.totp_enabled_at = datetime.now(timezone.utc)
     code = pyotp.TOTP(secret).now()
     mock_db.query.return_value.filter.return_value.first.return_value = user
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = user
     mock_db.query.return_value.filter.return_value.all.return_value = []
 
     with patch("grpc_services.utils.get_identity") as mock_get_id:
@@ -301,6 +309,7 @@ async def test_disable_totp_rejects_wrong_code_even_with_right_password(
     user.totp_secret_encrypted = encrypt_secret(secret)
     user.totp_enabled_at = datetime.now(timezone.utc)
     mock_db.query.return_value.filter.return_value.first.return_value = user
+    mock_db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = user
 
     context = MagicMock()
     with patch("grpc_services.utils.get_identity") as mock_get_id:

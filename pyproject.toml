@@ -22,6 +22,7 @@ dependencies = [
     "geoip2>=4.8.0",
     "pyotp>=2.9.0",
     "cryptography>=43.0.0",
+    "webauthn>=2.5.0",
 ]
 
 [project.optional-dependencies]

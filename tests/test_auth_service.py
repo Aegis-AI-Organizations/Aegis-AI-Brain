@@ -39,6 +39,8 @@ def mock_db(auth_service):
     auth_service._session_factory.return_value.__enter__.return_value = db
     # Ensure exceptions raised inside the with-block are propagated
     auth_service._session_factory.return_value.__exit__.return_value = False
+    # Login counts the user's passkeys (query(count).filter(...).scalar()).
+    db.query.return_value.filter.return_value.scalar.return_value = 0
     return db
 
 

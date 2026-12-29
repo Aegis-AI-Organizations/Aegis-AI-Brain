@@ -20,6 +20,8 @@ class AuthInterceptor(grpc.aio.ServerInterceptor):
         "/aegis.v2.AuthService/Register",
         "/aegis.v2.AuthService/Login",
         "/aegis.v2.AuthService/VerifyTotpLogin",
+        "/aegis.v2.AuthService/StartPasskeyLogin",
+        "/aegis.v2.AuthService/FinishPasskeyLogin",
         "/aegis.v2.AuthService/Refresh",
         "/aegis.v2.AuthService/Logout",
         "/aegis.v2.AuthService/SetupPassword",

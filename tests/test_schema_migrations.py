@@ -77,3 +77,20 @@ def test_recovery_codes_migration_creates_table():
     assert 'ondelete="CASCADE"' in migration
     assert '"ix_recovery_codes_user_hash"' in migration
     assert "unique=True" in migration
+
+
+def test_webauthn_credentials_migration_creates_table():
+    migration = Path(
+        "alembic/versions/20261230_0001_webauthn_credentials.py"
+    ).read_text()
+
+    assert 'revision = "20261230_0001"' in migration
+    assert 'down_revision = "20261229_0001"' in migration
+    assert '"webauthn_credentials"' in migration
+    assert '"credential_id", sa.String(512), nullable=False' in migration
+    assert '"public_key", sa.LargeBinary(), nullable=False' in migration
+    assert '"sign_count", sa.BigInteger()' in migration
+    assert 'ondelete="CASCADE"' in migration
+    assert '"ix_webauthn_credentials_credential_id"' in migration
+    assert '"ix_webauthn_credentials_user_id"' in migration
+    assert "unique=True" in migration

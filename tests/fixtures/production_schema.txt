@@ -110,6 +110,15 @@ COL vulnerabilities.severity character varying(20) null=NO def=-
 COL vulnerabilities.source character varying(32) null=YES def=-
 COL vulnerabilities.target_endpoint character varying(255) null=YES def=-
 COL vulnerabilities.vuln_type character varying(100) null=NO def=-
+COL webauthn_credentials.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL webauthn_credentials.credential_id character varying(512) null=NO def=-
+COL webauthn_credentials.id uuid null=NO def=-
+COL webauthn_credentials.last_used_at timestamp with time zone null=YES def=-
+COL webauthn_credentials.name character varying(100) null=NO def=-
+COL webauthn_credentials.public_key bytea null=NO def=-
+COL webauthn_credentials.sign_count bigint null=NO def=0
+COL webauthn_credentials.transports character varying(100) null=YES def=-
+COL webauthn_credentials.user_id uuid null=NO def=-
 COL workspace_invitations.consumed_at timestamp with time zone null=YES def=-
 COL workspace_invitations.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
 COL workspace_invitations.declined_at timestamp with time zone null=YES def=-
@@ -172,6 +181,8 @@ CON users users_pkey PRIMARY KEY (id)
 CON users users_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 CON vulnerabilities vulnerabilities_pkey PRIMARY KEY (id)
 CON vulnerabilities vulnerabilities_scan_id_fkey FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE CASCADE
+CON webauthn_credentials webauthn_credentials_pkey PRIMARY KEY (id)
+CON webauthn_credentials webauthn_credentials_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 CON workspace_invitations workspace_invitations_invited_by_fkey FOREIGN KEY (invited_by) REFERENCES users(id) ON DELETE CASCADE
 CON workspace_invitations workspace_invitations_pkey PRIMARY KEY (id)
 CON workspace_invitations workspace_invitations_token_hash_key UNIQUE (token_hash)
@@ -214,6 +225,8 @@ IDX ix_recovery_codes_user_hash public.recovery_codes USING btree (user_id, code
 IDX ix_refresh_tokens_session_id public.refresh_tokens USING btree (session_id)
 IDX ix_token_ledger_scan_id_reason_unique public.token_ledger USING btree (scan_id, reason) WHERE (scan_id IS NOT NULL)
 IDX ix_user_sessions_user_id public.user_sessions USING btree (user_id)
+IDX ix_webauthn_credentials_credential_id public.webauthn_credentials USING btree (credential_id)
+IDX ix_webauthn_credentials_user_id public.webauthn_credentials USING btree (user_id)
 IDX ix_workspace_invitations_workspace_id public.workspace_invitations USING btree (workspace_id)
 IDX ix_workspace_memberships_workspace_id public.workspace_memberships USING btree (workspace_id)
 IDX licenses_name_key public.licenses USING btree (name)
@@ -233,6 +246,7 @@ IDX user_sessions_pkey public.user_sessions USING btree (id)
 IDX users_email_key public.users USING btree (email)
 IDX users_pkey public.users USING btree (id)
 IDX vulnerabilities_pkey public.vulnerabilities USING btree (id)
+IDX webauthn_credentials_pkey public.webauthn_credentials USING btree (id)
 IDX workspace_invitations_pkey public.workspace_invitations USING btree (id)
 IDX workspace_invitations_token_hash_key public.workspace_invitations USING btree (token_hash)
 IDX workspace_memberships_pkey public.workspace_memberships USING btree (user_id, workspace_id)

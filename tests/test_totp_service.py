@@ -17,6 +17,30 @@ from utils.auth_utils import hash_password
 from utils.totp_crypto import encrypt_secret
 
 
+class _FakeRedis:
+    """In-memory stand-in so these tests never reach a real Redis."""
+
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def incr(self, key):
+        self.data[key] = int(self.data.get(key, 0)) + 1
+        return self.data[key]
+
+    def expire(self, key, seconds):
+        return True
+
+
+@pytest.fixture(autouse=True)
+def _fake_redis():
+    fake = _FakeRedis()
+    with patch("services.totp_rate_limit._redis_client", return_value=fake):
+        yield fake
+
+
 @pytest.fixture
 def auth_service():
     service = AuthService()

@@ -100,6 +100,31 @@ class AuthServiceStub(object):
                 request_serializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityRequest.SerializeToString,
                 response_deserializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityResponse.FromString,
                 _registered_method=True)
+        self.RequestSecurityRecovery = channel.unary_unary(
+                '/aegis.v2.AuthService/RequestSecurityRecovery',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.RequestSecurityRecoveryRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.RequestSecurityRecoveryResponse.FromString,
+                _registered_method=True)
+        self.GetSecurityRecovery = channel.unary_unary(
+                '/aegis.v2.AuthService/GetSecurityRecovery',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.GetSecurityRecoveryRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.GetSecurityRecoveryResponse.FromString,
+                _registered_method=True)
+        self.CancelSecurityRecovery = channel.unary_unary(
+                '/aegis.v2.AuthService/CancelSecurityRecovery',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.CancelSecurityRecoveryRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.CancelSecurityRecoveryResponse.FromString,
+                _registered_method=True)
+        self.CompleteSecurityRecovery = channel.unary_unary(
+                '/aegis.v2.AuthService/CompleteSecurityRecovery',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.CompleteSecurityRecoveryRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.CompleteSecurityRecoveryResponse.FromString,
+                _registered_method=True)
+        self.CancelMySecurityRecovery = channel.unary_unary(
+                '/aegis.v2.AuthService/CancelMySecurityRecovery',
+                request_serializer=aegis_dot_v2_dot_auth__pb2.CancelMySecurityRecoveryRequest.SerializeToString,
+                response_deserializer=aegis_dot_v2_dot_auth__pb2.CancelMySecurityRecoveryResponse.FromString,
+                _registered_method=True)
         self.StartTotpEnrollment = channel.unary_unary(
                 '/aegis.v2.AuthService/StartTotpEnrollment',
                 request_serializer=aegis_dot_v2_dot_auth__pb2.StartTotpEnrollmentRequest.SerializeToString,
@@ -278,6 +303,39 @@ class AuthServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RequestSecurityRecovery(self, request, context):
+        """RequestSecurityRecovery always succeeds; it never reveals whether the email has an account.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetSecurityRecovery(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CancelSecurityRecovery(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CompleteSecurityRecovery(self, request, context):
+        """CompleteSecurityRecovery wipes the second factors once the delay has passed; needs the password.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CancelMySecurityRecovery(self, request, context):
+        """CancelMySecurityRecovery cancels the caller's own pending requests (authenticated).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def StartTotpEnrollment(self, request, context):
         """StartTotpEnrollment generates a new TOTP secret and otpauth URI for the authenticated user.
         """
@@ -442,6 +500,31 @@ def add_AuthServiceServicer_to_server(servicer, server):
                     servicer.ResetMemberSecurity,
                     request_deserializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityRequest.FromString,
                     response_serializer=aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityResponse.SerializeToString,
+            ),
+            'RequestSecurityRecovery': grpc.unary_unary_rpc_method_handler(
+                    servicer.RequestSecurityRecovery,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.RequestSecurityRecoveryRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.RequestSecurityRecoveryResponse.SerializeToString,
+            ),
+            'GetSecurityRecovery': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetSecurityRecovery,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.GetSecurityRecoveryRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.GetSecurityRecoveryResponse.SerializeToString,
+            ),
+            'CancelSecurityRecovery': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelSecurityRecovery,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.CancelSecurityRecoveryRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.CancelSecurityRecoveryResponse.SerializeToString,
+            ),
+            'CompleteSecurityRecovery': grpc.unary_unary_rpc_method_handler(
+                    servicer.CompleteSecurityRecovery,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.CompleteSecurityRecoveryRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.CompleteSecurityRecoveryResponse.SerializeToString,
+            ),
+            'CancelMySecurityRecovery': grpc.unary_unary_rpc_method_handler(
+                    servicer.CancelMySecurityRecovery,
+                    request_deserializer=aegis_dot_v2_dot_auth__pb2.CancelMySecurityRecoveryRequest.FromString,
+                    response_serializer=aegis_dot_v2_dot_auth__pb2.CancelMySecurityRecoveryResponse.SerializeToString,
             ),
             'StartTotpEnrollment': grpc.unary_unary_rpc_method_handler(
                     servicer.StartTotpEnrollment,
@@ -959,6 +1042,141 @@ class AuthService(object):
             '/aegis.v2.AuthService/ResetMemberSecurity',
             aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityRequest.SerializeToString,
             aegis_dot_v2_dot_auth__pb2.ResetMemberSecurityResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RequestSecurityRecovery(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/RequestSecurityRecovery',
+            aegis_dot_v2_dot_auth__pb2.RequestSecurityRecoveryRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.RequestSecurityRecoveryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetSecurityRecovery(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/GetSecurityRecovery',
+            aegis_dot_v2_dot_auth__pb2.GetSecurityRecoveryRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.GetSecurityRecoveryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CancelSecurityRecovery(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/CancelSecurityRecovery',
+            aegis_dot_v2_dot_auth__pb2.CancelSecurityRecoveryRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.CancelSecurityRecoveryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CompleteSecurityRecovery(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/CompleteSecurityRecovery',
+            aegis_dot_v2_dot_auth__pb2.CompleteSecurityRecoveryRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.CompleteSecurityRecoveryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CancelMySecurityRecovery(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/aegis.v2.AuthService/CancelMySecurityRecovery',
+            aegis_dot_v2_dot_auth__pb2.CancelMySecurityRecoveryRequest.SerializeToString,
+            aegis_dot_v2_dot_auth__pb2.CancelMySecurityRecoveryResponse.FromString,
             options,
             channel_credentials,
             insecure,

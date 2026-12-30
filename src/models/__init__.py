@@ -15,6 +15,7 @@ from models.workspace_invitation import WorkspaceInvitation
 from models.notification import Notification
 from models.recovery_code import RecoveryCode
 from models.webauthn_credential import WebauthnCredential
+from models.security_recovery_request import SecurityRecoveryRequest
 
 __all__ = [
     "Base",
@@ -38,4 +39,5 @@ __all__ = [
     "Notification",
     "RecoveryCode",
     "WebauthnCredential",
+    "SecurityRecoveryRequest",
 ]

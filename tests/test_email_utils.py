@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 from unittest.mock import MagicMock, patch
 
@@ -333,3 +334,63 @@ def test_invitation_email_has_button_and_link():
     )
     service.send_email.assert_called_once()
     assert service.send_email.call_args.args[1] == "Invitation à Team"
+
+
+def test_security_recovery_requested_email_content():
+    from utils.email_utils import render_security_recovery_requested_email
+
+    when = datetime(2027, 1, 2, 14, 5, tzinfo=timezone.utc)
+    url = "https://app.example/recover-2fa/finish?token=aegis_rec_SECRET"
+    subject, html, text = render_security_recovery_requested_email(
+        user_name="Ana", executable_at=when, finalize_url=url
+    )
+    assert "2027-01-02 14:05 UTC" in text and "2027-01-02 14:05 UTC" in html
+    assert "annuler" in text and "mot de passe" in text
+    assert "Bonjour Ana" in text
+    assert text.count("aegis_rec_SECRET") == 1
+    assert html.count("aegis_rec_SECRET") == 1
+    assert "None" not in text and "None" not in html
+
+
+def test_security_recovery_completed_email_content():
+    from utils.email_utils import render_security_recovery_completed_email
+
+    subject, html, text = render_security_recovery_completed_email(user_name=None)
+    assert "deuxième facteur" in text
+    assert "None" not in text and "None" not in html
+    assert "aegis_rec_" not in text
+
+
+def test_send_security_recovery_emails_use_service_and_propagate_errors():
+    from unittest.mock import MagicMock
+    from utils.email_utils import (
+        send_security_recovery_completed_email,
+        send_security_recovery_requested_email,
+    )
+
+    svc = MagicMock()
+    when = datetime(2027, 1, 2, tzinfo=timezone.utc)
+    assert send_security_recovery_requested_email(
+        to="a@b.c",
+        user_name="A",
+        executable_at=when,
+        finalize_url="https://x/recover-2fa/finish?token=t",
+        cancel_url="https://x/recover-2fa/finish?token=t",
+        email_service=svc,
+    )
+    assert send_security_recovery_completed_email(
+        to="a@b.c", user_name="A", email_service=svc
+    )
+    assert svc.send_email.call_count == 2
+    svc.send_email.side_effect = RuntimeError("smtp")
+    with pytest.raises(RuntimeError):
+        send_security_recovery_completed_email(
+            to="a@b.c", user_name="A", email_service=svc
+        )
+
+
+def test_build_security_recovery_url():
+    from utils.email_utils import build_security_recovery_url
+
+    url = build_security_recovery_url("aegis_rec_x")
+    assert url.endswith("/recover-2fa/finish?token=aegis_rec_x")

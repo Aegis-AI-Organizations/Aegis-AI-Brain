@@ -42,6 +42,10 @@ def build_reset_password_url(reset_token: str) -> str:
     return _build_action_url("/reset-password", reset_token)
 
 
+def build_security_recovery_url(recovery_token: str) -> str:
+    return _build_action_url("/recover-2fa/finish", recovery_token)
+
+
 def _build_email_parts(
     *,
     recipient_name: str,
@@ -601,4 +605,106 @@ def send_password_reset_email(
         return False
 
     logger.info("Password reset email sent to %s", user_email)
+    return True
+
+
+def render_security_recovery_requested_email(
+    *,
+    user_name: str,
+    executable_at: datetime,
+    finalize_url: str,
+) -> tuple[str, str, str]:
+    if executable_at.tzinfo is None:
+        executable_at = executable_at.replace(tzinfo=timezone.utc)
+    user_name = (user_name or "").strip()
+    when = executable_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    text_body, html_body = _build_email_parts(
+        recipient_name=user_name,
+        greeting=f"Bonjour {user_name}," if user_name else "Bonjour,",
+        company_name="Aegis AI",
+        action_url=finalize_url,
+        action_label="Ouvrir la page de récupération",
+        eyebrow="Sécurité du compte",
+        headline="Demande de récupération reçue",
+        subheadline=(
+            "Nous avons reçu une demande de suppression du deuxième facteur "
+            "de votre compte."
+        ),
+        intro_sentence=f"Elle pourra être finalisée à partir du {when}.",
+        body_sentence=(
+            "À partir de cette date, la page de récupération vous permettra "
+            "de la finaliser avec votre mot de passe. Elle vous permet aussi "
+            "de l'annuler à tout moment."
+        ),
+        security_note=(
+            "Si ce n'est pas vous, ouvrez le lien pour annuler la demande, "
+            "puis changez votre mot de passe."
+        ),
+        preheader="Une récupération de votre deuxième facteur a été demandée.",
+    )
+    return "Demande de récupération de votre sécurité Aegis AI", html_body, text_body
+
+
+def send_security_recovery_requested_email(
+    *,
+    to: str,
+    user_name: str,
+    executable_at: datetime,
+    finalize_url: str,
+    cancel_url: str,
+    email_service: EmailService | None = None,
+) -> bool:
+    """Tell the user a recovery was requested. Delivery errors propagate.
+
+    cancel_url is the same page as finalize_url (cancel is an action there)."""
+    subject, html_body, text_body = render_security_recovery_requested_email(
+        user_name=user_name, executable_at=executable_at, finalize_url=finalize_url
+    )
+    service = email_service or create_email_service()
+    service.send_email(to, subject, html_body, text_body)
+    return True
+
+
+def render_security_recovery_completed_email(
+    *, user_name: str | None
+) -> tuple[str, str, str]:
+    user_name = (user_name or "").strip()
+    text_body, html_body = _build_email_parts(
+        recipient_name=user_name,
+        greeting=f"Bonjour {user_name}," if user_name else "Bonjour,",
+        company_name="Aegis AI",
+        action_url=f"{FRONTEND_BASE_URL.rstrip('/')}/login",
+        action_label="Me connecter",
+        eyebrow="Sécurité du compte",
+        headline="Votre deuxième facteur a été supprimé",
+        subheadline=(
+            "La récupération est terminée : le deuxième facteur de votre "
+            "compte a été supprimé."
+        ),
+        intro_sentence="Vous avez été déconnecté de tous vos appareils.",
+        body_sentence=(
+            "Reconnectez-vous avec votre mot de passe, puis configurez à "
+            "nouveau votre authentification à deux facteurs."
+        ),
+        security_note=(
+            "Si vous ne reconnaissez pas cette action, changez votre mot de "
+            "passe et contactez le support."
+        ),
+        preheader="Le deuxième facteur de votre compte Aegis AI a été supprimé.",
+    )
+    return "Votre deuxième facteur Aegis AI a été supprimé", html_body, text_body
+
+
+def send_security_recovery_completed_email(
+    *,
+    to: str,
+    user_name: str | None,
+    email_service: EmailService | None = None,
+) -> bool:
+    """Confirm the recovery was completed. Delivery errors propagate."""
+    subject, html_body, text_body = render_security_recovery_completed_email(
+        user_name=user_name
+    )
+    service = email_service or create_email_service()
+    service.send_email(to, subject, html_body, text_body)
     return True

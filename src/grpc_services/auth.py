@@ -1,4 +1,5 @@
 import enum
+import unicodedata
 import hashlib
 import ipaddress
 import json
@@ -40,8 +41,9 @@ from services import (
     webauthn_service,
 )
 from models.webauthn_credential import WebauthnCredential
-from services import owner_reset_rate_limit
-from services.security_management import is_security_managed_by
+from models.security_recovery_request import SecurityRecoveryRequest
+from services import owner_reset_rate_limit, recovery_rate_limit
+from services.security_management import is_security_managed_by, security_managed_ids
 from services.totp_rate_limit import is_totp_locked, register_totp_failure
 from utils.token_utils import (
     AGENT_TOKEN_TTL_MINUTES,
@@ -49,7 +51,13 @@ from utils.token_utils import (
     generate_opaque_token,
     hash_token,
 )
-from utils.email_utils import send_password_reset_email, send_security_reset_email
+from utils.email_utils import (
+    build_security_recovery_url,
+    send_password_reset_email,
+    send_security_recovery_completed_email,
+    send_security_recovery_requested_email,
+    send_security_reset_email,
+)
 from utils.device_utils import parse_user_agent
 from utils.geoip_utils import lookup_geoip
 from services.session_revocation import mark_session_revoked
@@ -69,6 +77,11 @@ CREDENTIAL_ID_MAX_LEN = 512  # WebauthnCredential.credential_id is String(512)
 def _is_totp_code_format(value: str) -> bool:
     """True for a 6-digit ASCII numeric string (a TOTP code, never a recovery code)."""
     return len(value) == 6 and value.isascii() and value.isdigit()
+
+
+def _utc(value: datetime) -> datetime:
+    """SQLite hands back naive datetimes; the app only ever stores UTC."""
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
 def _sanitize_ip(value: str | None) -> str | None:
@@ -906,6 +919,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 "recovery_codes_remaining": 0,
                 "recovery_codes_generated": False,
                 "passkey_count": self._passkey_count(db, user.id),
+                "pending_security_recovery_at": self._pending_recovery_at(db, user.id),
             }
             if user.totp_enabled_at is not None or user_data["passkey_count"] > 0:
                 user_data["recovery_codes_remaining"] = recovery_codes.remaining_count(
@@ -916,6 +930,22 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
 
             return user_data, AuthErrorCode.SUCCESS
+
+    @staticmethod
+    def _pending_recovery_at(db, user_id) -> datetime | None:
+        """Earliest executable_at among the user's still-usable recovery requests."""
+        now = datetime.now(timezone.utc)
+        rows = (
+            db.query(SecurityRecoveryRequest)
+            .filter(
+                SecurityRecoveryRequest.user_id == user_id,
+                SecurityRecoveryRequest.cancelled_at.is_(None),
+                SecurityRecoveryRequest.completed_at.is_(None),
+            )
+            .all()
+        )
+        times = [_utc(r.executable_at) for r in rows if _utc(r.expires_at) > now]
+        return min(times) if times else None
 
     @with_identity(verified_only=True)
     async def GetMe(self, request, context, identity) -> auth_pb2.GetMeResponse:
@@ -940,7 +970,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             context.set_details("User not found or inactive")
             return auth_pb2.GetMeResponse()
 
-        return auth_pb2.GetMeResponse(
+        response = auth_pb2.GetMeResponse(
             id=user["id"],  # Fix typo: user is now a dict
             name=user["name"],
             email=user["email"],
@@ -954,6 +984,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             recovery_codes_generated=user["recovery_codes_generated"],
             passkey_count=user["passkey_count"],
         )
+        if user["pending_security_recovery_at"] is not None:
+            response.pending_security_recovery_at.FromDatetime(
+                user["pending_security_recovery_at"]
+            )
+        return response
 
     def _logout_db_sync(self, refresh_token: str) -> AuthErrorCode:
         """Synchronous part of Logout logic."""
@@ -1559,6 +1594,535 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         except Exception as exc:
             logger.warning("Security reset email not sent: %s", type(exc).__name__)
         return auth_pb2.ResetMemberSecurityResponse(success=True)
+
+    # ------------------------------------------------------------------
+    # Self-service second-factor recovery (delayed, cancellable, by email)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _is_self_managed(db, user_id) -> bool:
+        """5a rule: member of a workspace, not its owner, owns no private one."""
+        workspace_ids = [
+            row[0]
+            for row in db.query(WorkspaceMembership.workspace_id)
+            .filter(WorkspaceMembership.user_id == user_id)
+            .all()
+        ]
+        for workspace_id in workspace_ids:
+            workspace = db.get(Workspace, workspace_id)
+            if workspace is not None and security_managed_ids(db, workspace, [user_id]):
+                return True
+        return False
+
+    def _request_recovery_db_sync(self, email: str, ip_address: str | None):
+        """Create a recovery request; returns email data or None (always silent)."""
+        email_norm = unicodedata.normalize("NFKC", (email or "")).strip().casefold()
+        if not email_norm or len(email_norm) > 320:
+            return None
+        try:
+            if not recovery_rate_limit.acquire_request_email(email_norm):
+                return None
+        except recovery_rate_limit.ThrottleUnavailable:
+            return None
+
+        with self.session_factory() as db:
+            try:
+                user = (
+                    db.query(User)
+                    .filter(func.lower(User.email) == email_norm)
+                    .with_for_update()
+                    .first()
+                )
+                if (
+                    user is None
+                    or not user.is_active
+                    or user.activation_status != UserActivationStatus.active
+                ):
+                    return None
+                if (
+                    user.totp_enabled_at is None
+                    and self._passkey_count(db, user.id) == 0
+                ):
+                    return None
+                if self._is_self_managed(db, user.id):
+                    return None
+
+                now = datetime.now(timezone.utc)
+                # A re-request must not restart the delay: the new request
+                # inherits the oldest still-usable executable_at.
+                inherited: list[datetime] = []
+                for prior in (
+                    db.query(SecurityRecoveryRequest)
+                    .filter(
+                        SecurityRecoveryRequest.user_id == user.id,
+                        SecurityRecoveryRequest.cancelled_at.is_(None),
+                        SecurityRecoveryRequest.completed_at.is_(None),
+                    )
+                    .all()
+                ):
+                    if _utc(prior.expires_at) > now:
+                        inherited.append(_utc(prior.executable_at))
+                    prior.cancelled_at = now
+
+                token = generate_opaque_token("aegis_rec_")
+                executable_at = min(inherited + [now + timedelta(hours=72)])
+                db.add(
+                    SecurityRecoveryRequest(
+                        user_id=user.id,
+                        token_hash=hash_token(token),
+                        executable_at=executable_at,
+                        expires_at=now + timedelta(days=7),
+                        created_at=now,
+                        requested_ip=_sanitize_ip(ip_address),
+                    )
+                )
+                notify_users(
+                    db,
+                    [user.id],
+                    "security_recovery_requested",
+                    {"executable_at": executable_at.isoformat()},
+                )
+                db.add(
+                    AuditLog(
+                        user_id=user.id,
+                        workspace_id=user.workspace_id,
+                        action="security.recovery_requested",
+                        target_type="user",
+                        target_id=str(user.id),
+                        ip_address=_sanitize_ip(ip_address),
+                    )
+                )
+                data = {
+                    "email": user.email,
+                    "name": (user.name or "").strip() or user.email.split("@")[0],
+                    "executable_at": executable_at,
+                    "token": token,
+                }
+                db.commit()
+                return data
+            except Exception as exc:
+                db.rollback()
+                logger.error("Security recovery request failed: %s", type(exc).__name__)
+                return None
+
+    async def _request_recovery_background(
+        self, email: str, ip_address: str | None
+    ) -> None:
+        try:
+            data = await asyncio.to_thread(
+                self._request_recovery_db_sync, email, ip_address
+            )
+            if data is None:
+                return
+            url = build_security_recovery_url(data["token"])
+            await asyncio.to_thread(
+                send_security_recovery_requested_email,
+                to=data["email"],
+                user_name=data["name"],
+                executable_at=data["executable_at"],
+                finalize_url=url,
+                cancel_url=url,
+                email_service=self.email_service,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Security recovery request background task failed: %s",
+                type(exc).__name__,
+            )
+
+    async def RequestSecurityRecovery(
+        self, request: auth_pb2.RequestSecurityRecoveryRequest, context
+    ) -> auth_pb2.RequestSecurityRecoveryResponse:
+        """Always answers the same, whatever the email is (only the IP cap differs)."""
+        ip_address, _ = self._extract_client_metadata(context)
+        ip_address = _sanitize_ip(ip_address)
+        try:
+            allowed = await asyncio.to_thread(
+                recovery_rate_limit.acquire_request_ip, ip_address
+            )
+        except recovery_rate_limit.ThrottleUnavailable:
+            return auth_pb2.RequestSecurityRecoveryResponse()
+        if not allowed:
+            context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
+            context.set_details("Too many requests, try again later")
+            return auth_pb2.RequestSecurityRecoveryResponse()
+
+        task = asyncio.create_task(
+            self._request_recovery_background(request.email, ip_address)
+        )
+        self._background_tasks.add(task)
+        task.add_done_callback(self._on_recovery_task_done)
+        return auth_pb2.RequestSecurityRecoveryResponse()
+
+    def _on_recovery_task_done(self, task: "asyncio.Task") -> None:
+        self._background_tasks.discard(task)
+
+    @staticmethod
+    def _recovery_status(req: SecurityRecoveryRequest) -> str:
+        now = datetime.now(timezone.utc)
+        if req.completed_at is not None:
+            return "completed"
+        if req.cancelled_at is not None:
+            return "cancelled"
+        if now > _utc(req.expires_at):
+            return "expired"
+        if now >= _utc(req.executable_at):
+            return "ready"
+        return "pending"
+
+    def _get_recovery_db_sync(self, token: str):
+        with self.session_factory() as db:
+            req = (
+                db.query(SecurityRecoveryRequest)
+                .filter(SecurityRecoveryRequest.token_hash == hash_token(token))
+                .first()
+            )
+            if req is None:
+                return None
+            return (
+                self._recovery_status(req),
+                _utc(req.executable_at),
+                _utc(req.expires_at),
+            )
+
+    async def GetSecurityRecovery(
+        self, request: auth_pb2.GetSecurityRecoveryRequest, context
+    ) -> auth_pb2.GetSecurityRecoveryResponse:
+        try:
+            result = await asyncio.to_thread(self._get_recovery_db_sync, request.token)
+        except Exception as exc:
+            logger.error("GetSecurityRecovery failed: %s", type(exc).__name__)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.GetSecurityRecoveryResponse()
+        if result is None:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("Recovery request not found")
+            return auth_pb2.GetSecurityRecoveryResponse()
+        status, executable_at, expires_at = result
+        response = auth_pb2.GetSecurityRecoveryResponse(status=status)
+        response.executable_at.FromDatetime(executable_at)
+        response.expires_at.FromDatetime(expires_at)
+        return response
+
+    def _cancel_recovery_db_sync(self, token: str, ip_address: str | None):
+        with self.session_factory() as db:
+            try:
+                found = (
+                    db.query(SecurityRecoveryRequest)
+                    .filter(SecurityRecoveryRequest.token_hash == hash_token(token))
+                    .first()
+                )
+                if found is None:
+                    return AuthErrorCode.NOT_FOUND
+                # Same lock as completion: a cancel and a completion serialize.
+                user = (
+                    db.query(User)
+                    .filter(User.id == found.user_id)
+                    .with_for_update()
+                    .first()
+                )
+                req = (
+                    db.query(SecurityRecoveryRequest)
+                    .filter(SecurityRecoveryRequest.id == found.id)
+                    .populate_existing()
+                    .first()
+                )
+                if req is None or user is None:
+                    return AuthErrorCode.NOT_FOUND
+                if req.completed_at is not None:
+                    return AuthErrorCode.INVALID_INPUT
+                if req.cancelled_at is not None:
+                    return AuthErrorCode.SUCCESS
+                req.cancelled_at = datetime.now(timezone.utc)
+                db.add(
+                    AuditLog(
+                        user_id=user.id,
+                        workspace_id=user.workspace_id,
+                        action="security.recovery_cancelled",
+                        target_type="user",
+                        target_id=str(user.id),
+                        ip_address=_sanitize_ip(ip_address),
+                    )
+                )
+                db.commit()
+                return AuthErrorCode.SUCCESS
+            except Exception as exc:
+                db.rollback()
+                logger.error("Security recovery cancel failed: %s", type(exc).__name__)
+                return AuthErrorCode.DB_ERROR
+
+    async def CancelSecurityRecovery(
+        self, request: auth_pb2.CancelSecurityRecoveryRequest, context
+    ) -> auth_pb2.CancelSecurityRecoveryResponse:
+        fail = auth_pb2.CancelSecurityRecoveryResponse(success=False)
+        ip_address, _ = self._extract_client_metadata(context)
+        try:
+            code = await asyncio.to_thread(
+                self._cancel_recovery_db_sync, request.token, ip_address
+            )
+        except Exception as exc:
+            logger.error("CancelSecurityRecovery failed: %s", type(exc).__name__)
+            code = AuthErrorCode.DB_ERROR
+        if code == AuthErrorCode.SUCCESS:
+            return auth_pb2.CancelSecurityRecoveryResponse(success=True)
+        if code == AuthErrorCode.NOT_FOUND:
+            context.set_code(grpc.StatusCode.NOT_FOUND)
+            context.set_details("Recovery request not found")
+        elif code == AuthErrorCode.INVALID_INPUT:
+            context.set_code(grpc.StatusCode.FAILED_PRECONDITION)
+            context.set_details("Recovery already completed")
+        else:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+        return fail
+
+    def _cancel_my_recovery_db_sync(self, user_id: str, ip_address: str | None) -> int:
+        user_uuid = uuid.UUID(user_id)
+        with self.session_factory() as db:
+            try:
+                user = (
+                    db.query(User)
+                    .filter(User.id == user_uuid)
+                    .with_for_update()
+                    .first()
+                )
+                if user is None:
+                    return 0
+                now = datetime.now(timezone.utc)
+                pending = [
+                    r
+                    for r in db.query(SecurityRecoveryRequest)
+                    .filter(
+                        SecurityRecoveryRequest.user_id == user_uuid,
+                        SecurityRecoveryRequest.cancelled_at.is_(None),
+                        SecurityRecoveryRequest.completed_at.is_(None),
+                    )
+                    .populate_existing()
+                    .all()
+                    if _utc(r.expires_at) > now
+                ]
+                for req in pending:
+                    req.cancelled_at = now
+                    db.add(
+                        AuditLog(
+                            user_id=user_uuid,
+                            workspace_id=user.workspace_id,
+                            action="security.recovery_cancelled",
+                            target_type="user",
+                            target_id=user_id,
+                            ip_address=_sanitize_ip(ip_address),
+                        )
+                    )
+                db.commit()
+                return len(pending)
+            except Exception:
+                db.rollback()
+                raise
+
+    @with_identity(verified_only=True)
+    async def CancelMySecurityRecovery(
+        self, request, context, identity
+    ) -> auth_pb2.CancelMySecurityRecoveryResponse:
+        """Cancel the caller's own pending recovery requests (and only theirs)."""
+        ip_address, _ = self._extract_client_metadata(context)
+        try:
+            count = await asyncio.to_thread(
+                self._cancel_my_recovery_db_sync, identity["user_id"], ip_address
+            )
+        except Exception as exc:
+            logger.error("CancelMySecurityRecovery failed: %s", type(exc).__name__)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return auth_pb2.CancelMySecurityRecoveryResponse()
+        return auth_pb2.CancelMySecurityRecoveryResponse(cancelled_count=count)
+
+    def _complete_recovery_db_sync(
+        self, token: str, password: str, ip_address: str | None
+    ) -> tuple[AuthErrorCode, dict | None]:
+        """Finalize a recovery; returns (code, email_data), data only on SUCCESS."""
+        try:
+            if not recovery_rate_limit.acquire_complete_ip(ip_address):
+                return AuthErrorCode.RATE_LIMITED, None
+        except recovery_rate_limit.ThrottleUnavailable:
+            return AuthErrorCode.UNAVAILABLE, None
+
+        token_hash = hash_token(token or "")
+        with self.session_factory() as db:
+            try:
+                found = (
+                    db.query(SecurityRecoveryRequest)
+                    .filter(SecurityRecoveryRequest.token_hash == token_hash)
+                    .first()
+                )
+                if found is None:
+                    return AuthErrorCode.NOT_FOUND, None
+
+                user = (
+                    db.query(User)
+                    .filter(User.id == found.user_id)
+                    .with_for_update()
+                    .first()
+                )
+                # Re-read under the lock: a concurrent completion/cancel that
+                # committed first must be seen, not the stale pre-lock row.
+                req = (
+                    db.query(SecurityRecoveryRequest)
+                    .filter(SecurityRecoveryRequest.id == found.id)
+                    .populate_existing()
+                    .first()
+                )
+                now = datetime.now(timezone.utc)
+                if (
+                    req is None
+                    or user is None
+                    or req.cancelled_at is not None
+                    or req.completed_at is not None
+                    or now > _utc(req.expires_at)
+                ):
+                    return AuthErrorCode.NOT_FOUND, None
+                if (
+                    not user.is_active
+                    or user.activation_status != UserActivationStatus.active
+                ):
+                    return AuthErrorCode.NOT_FOUND, None
+                if self._is_self_managed(db, user.id):
+                    return AuthErrorCode.NOT_FOUND, None
+                if now < _utc(req.executable_at):
+                    return AuthErrorCode.INVALID_INPUT, None
+                # Counted (atomic) right before the password check, once every
+                # state check passed, so early/invalid calls burn no attempt. It
+                # lives until the request expires and is only cleared by a
+                # completion.
+                ttl = int(
+                    (
+                        _utc(found.expires_at) - datetime.now(timezone.utc)
+                    ).total_seconds()
+                )
+                try:
+                    allowed = recovery_rate_limit.acquire_complete_token(
+                        token_hash, ttl
+                    )
+                except recovery_rate_limit.ThrottleUnavailable:
+                    return AuthErrorCode.UNAVAILABLE, None
+                if not allowed:
+                    return AuthErrorCode.RATE_LIMITED, None
+
+                if not verify_password(password or "", user.password_hash):
+                    return AuthErrorCode.INVALID_CREDENTIALS, None
+
+                user_id = user.id
+                user.totp_secret_encrypted = None
+                user.totp_enabled_at = None
+                user.totp_last_used_step = None
+                db.execute(
+                    delete(WebauthnCredential).where(
+                        WebauthnCredential.user_id == user_id
+                    )
+                )
+                db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
+                self._revoke_sessions_sync(db, str(user_id), None, "security_recovery")
+                # Legacy refresh tokens predating sessions have no session to kill.
+                db.query(RefreshToken).filter(
+                    RefreshToken.user_id == user_id,
+                    RefreshToken.session_id.is_(None),
+                    RefreshToken.revoked == False,  # noqa: E712
+                ).update({"revoked": True}, synchronize_session=False)
+                req.completed_at = now
+                db.add(
+                    AuditLog(
+                        user_id=user_id,
+                        workspace_id=user.workspace_id,
+                        action="security.recovery_completed",
+                        target_type="user",
+                        target_id=str(user_id),
+                        ip_address=_sanitize_ip(ip_address),
+                    )
+                )
+                email_data = {
+                    "email": user.email,
+                    "name": (user.name or "").strip() or user.email.split("@")[0],
+                }
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                logger.error(
+                    "Security recovery completion failed: %s", type(exc).__name__
+                )
+                return AuthErrorCode.DB_ERROR, None
+
+        # Committed: only now is the attempts counter cleared (best effort, the
+        # key expires with the request anyway).
+        try:
+            recovery_rate_limit.reset_complete_token(token_hash)
+        except recovery_rate_limit.ThrottleUnavailable:
+            pass
+        return AuthErrorCode.SUCCESS, email_data
+
+    async def CompleteSecurityRecovery(
+        self, request: auth_pb2.CompleteSecurityRecoveryRequest, context
+    ) -> auth_pb2.CompleteSecurityRecoveryResponse:
+        fail = auth_pb2.CompleteSecurityRecoveryResponse(success=False)
+        ip_address, _ = self._extract_client_metadata(context)
+        try:
+            code, email_data = await asyncio.to_thread(
+                self._complete_recovery_db_sync,
+                request.token,
+                request.password,
+                _sanitize_ip(ip_address),
+            )
+        except Exception as exc:
+            logger.error("CompleteSecurityRecovery failed: %s", type(exc).__name__)
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return fail
+
+        outcomes = {
+            AuthErrorCode.RATE_LIMITED: (
+                grpc.StatusCode.RESOURCE_EXHAUSTED,
+                "Too many attempts, try again later",
+            ),
+            AuthErrorCode.UNAVAILABLE: (
+                grpc.StatusCode.UNAVAILABLE,
+                "Service temporarily unavailable",
+            ),
+            AuthErrorCode.NOT_FOUND: (
+                grpc.StatusCode.NOT_FOUND,
+                "Recovery request not found",
+            ),
+            AuthErrorCode.INVALID_INPUT: (
+                grpc.StatusCode.FAILED_PRECONDITION,
+                "Recovery is not available yet",
+            ),
+            AuthErrorCode.INVALID_CREDENTIALS: (
+                grpc.StatusCode.UNAUTHENTICATED,
+                "Invalid password",
+            ),
+        }
+        if code in outcomes:
+            status, details = outcomes[code]
+            context.set_code(status)
+            context.set_details(details)
+            return fail
+        if code != AuthErrorCode.SUCCESS or email_data is None:
+            context.set_code(grpc.StatusCode.INTERNAL)
+            context.set_details("Internal service error")
+            return fail
+
+        # Committed: a mail failure must not turn it into an error.
+        try:
+            await asyncio.to_thread(
+                send_security_recovery_completed_email,
+                to=email_data["email"],
+                user_name=email_data["name"],
+                email_service=self.email_service,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Security recovery confirmation email not sent: %s",
+                type(exc).__name__,
+            )
+        return auth_pb2.CompleteSecurityRecoveryResponse(success=True)
 
     def _regenerate_recovery_codes_db_sync(
         self,

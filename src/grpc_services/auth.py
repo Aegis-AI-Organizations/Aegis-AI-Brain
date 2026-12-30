@@ -1,4 +1,5 @@
 import enum
+import unicodedata
 import hashlib
 import ipaddress
 import json
@@ -1615,7 +1616,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
     def _request_recovery_db_sync(self, email: str, ip_address: str | None):
         """Create a recovery request; returns email data or None (always silent)."""
-        email_norm = (email or "").strip().lower()
+        email_norm = unicodedata.normalize("NFKC", (email or "")).strip().casefold()
         if not email_norm or len(email_norm) > 320:
             return None
         try:
@@ -1647,6 +1648,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     return None
 
                 now = datetime.now(timezone.utc)
+                # A re-request must not restart the delay: the new request
+                # inherits the oldest still-usable executable_at.
+                inherited: list[datetime] = []
                 for prior in (
                     db.query(SecurityRecoveryRequest)
                     .filter(
@@ -1656,10 +1660,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                     .all()
                 ):
+                    if _utc(prior.expires_at) > now:
+                        inherited.append(_utc(prior.executable_at))
                     prior.cancelled_at = now
 
                 token = generate_opaque_token("aegis_rec_")
-                executable_at = now + timedelta(hours=72)
+                executable_at = min(inherited + [now + timedelta(hours=72)])
                 db.add(
                     SecurityRecoveryRequest(
                         user_id=user.id,
@@ -1952,22 +1958,6 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 if found is None:
                     return AuthErrorCode.NOT_FOUND, None
 
-                # Counted BEFORE the password is checked (atomic); lives until
-                # the request expires and is only cleared by a completion.
-                ttl = int(
-                    (
-                        _utc(found.expires_at) - datetime.now(timezone.utc)
-                    ).total_seconds()
-                )
-                try:
-                    allowed = recovery_rate_limit.acquire_complete_token(
-                        token_hash, ttl
-                    )
-                except recovery_rate_limit.ThrottleUnavailable:
-                    return AuthErrorCode.UNAVAILABLE, None
-                if not allowed:
-                    return AuthErrorCode.RATE_LIMITED, None
-
                 user = (
                     db.query(User)
                     .filter(User.id == found.user_id)
@@ -1996,8 +1986,28 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     or user.activation_status != UserActivationStatus.active
                 ):
                     return AuthErrorCode.NOT_FOUND, None
+                if self._is_self_managed(db, user.id):
+                    return AuthErrorCode.NOT_FOUND, None
                 if now < _utc(req.executable_at):
                     return AuthErrorCode.INVALID_INPUT, None
+                # Counted (atomic) right before the password check, once every
+                # state check passed, so early/invalid calls burn no attempt. It
+                # lives until the request expires and is only cleared by a
+                # completion.
+                ttl = int(
+                    (
+                        _utc(found.expires_at) - datetime.now(timezone.utc)
+                    ).total_seconds()
+                )
+                try:
+                    allowed = recovery_rate_limit.acquire_complete_token(
+                        token_hash, ttl
+                    )
+                except recovery_rate_limit.ThrottleUnavailable:
+                    return AuthErrorCode.UNAVAILABLE, None
+                if not allowed:
+                    return AuthErrorCode.RATE_LIMITED, None
+
                 if not verify_password(password or "", user.password_hash):
                     return AuthErrorCode.INVALID_CREDENTIALS, None
 

@@ -768,3 +768,122 @@ def test_recovery_methods_are_public_and_cancel_mine_is_not():
     ):
         assert f"/aegis.v2.AuthService/{m}" in pub
     assert "/aegis.v2.AuthService/CancelMySecurityRecovery" not in pub
+
+
+# ------------------------------------------------------- review hardening
+
+
+@pytest.mark.asyncio
+async def test_rerequest_keeps_oldest_active_executable_at(service, mails):
+    user = _solo(service, email="a@b.com")
+    old = _recovery(service, user, executable_in=timedelta(hours=10))
+    old_exec = _aware(_rows(service)[0].executable_at)
+    await _request(service, "a@b.com")
+    await _request(service, "a@b.com")
+    rows = _rows(service)
+    active = [r for r in rows if r.cancelled_at is None]
+    assert len(active) == 1
+    assert _aware(active[0].executable_at) == old_exec
+    assert active[0].token_hash != hash_token(old)
+    # expires_at is still request + 7 days
+    assert abs(
+        (_aware(active[0].expires_at) - _aware(active[0].created_at))
+        - timedelta(days=7)
+    ) < timedelta(seconds=1)
+    # the mail carries the inherited date
+    assert _aware(mails[0].call_args.kwargs["executable_at"]) == old_exec
+
+
+@pytest.mark.asyncio
+async def test_rerequest_ignores_cancelled_completed_and_expired_for_the_date(
+    service, mails
+):
+    now = datetime.now(timezone.utc)
+    user = _solo(service, email="a@b.com")
+    _recovery(service, user, executable_in=timedelta(hours=1), cancelled_at=now)
+    _recovery(service, user, executable_in=timedelta(hours=2), completed_at=now)
+    _recovery(
+        service, user, executable_in=timedelta(days=-8), expires_at=now - timedelta(1)
+    )
+    await _request(service, "a@b.com")
+    new = [
+        r for r in _rows(service) if r.cancelled_at is None and r.completed_at is None
+    ]
+    assert len(new) == 1
+    fresh = max(new, key=lambda r: _aware(r.created_at))
+    assert abs((_aware(fresh.executable_at) - now) - timedelta(hours=72)) < timedelta(
+        seconds=10
+    )
+
+
+@pytest.mark.asyncio
+async def test_calls_before_the_delay_do_not_consume_attempts(
+    service, mails, fake_redis
+):
+    user = _solo(service)
+    pending = _recovery(service, user, executable_in=timedelta(hours=5))
+    for _ in range(10):
+        _, code = await _complete(service, pending, "wrong")
+        assert code == grpc.StatusCode.FAILED_PRECONDITION
+    assert f"recovery-complete-token:{hash_token(pending)}" not in fake_redis.data
+    # invalid states do not burn attempts either
+    cancelled = _recovery(service, user, cancelled_at=datetime.now(timezone.utc))
+    _, code = await _complete(service, cancelled, "wrong")
+    assert code == grpc.StatusCode.NOT_FOUND
+    assert f"recovery-complete-token:{hash_token(cancelled)}" not in fake_redis.data
+
+
+@pytest.mark.asyncio
+async def test_five_wrong_passwords_after_the_delay_still_lock(service, mails):
+    user = _solo(service)
+    token = _recovery(service, user, executable_in=timedelta(hours=-1))
+    for _ in range(5):
+        _, code = await _complete(service, token, "wrong")
+        assert code == grpc.StatusCode.UNAUTHENTICATED
+    _, code = await _complete(service, token, PW)
+    assert code == grpc.StatusCode.RESOURCE_EXHAUSTED
+
+
+@pytest.mark.asyncio
+async def test_redis_down_at_the_attempt_counter_is_unavailable(service, mails):
+    user = _solo(service)
+    token = _recovery(service, user)
+    with patch.object(
+        rl, "acquire_complete_token", side_effect=rl.ThrottleUnavailable()
+    ):
+        _, code = await _complete(service, token)
+    assert code == grpc.StatusCode.UNAVAILABLE
+    with service.session_factory() as db:
+        assert db.get(User, user.id).totp_enabled_at is not None
+
+
+@pytest.mark.asyncio
+async def test_email_throttle_key_is_normalized(service, mails, fake_redis):
+    for variant in ("a@b.com", " A@B.COM ", "Ａ@b.com", "a@b.com　"):
+        await _request(service, variant)
+    keys = [k for k in fake_redis.data if k.startswith("recovery-request-email:")]
+    assert keys == ["recovery-request-email:a@b.com"]
+
+
+@pytest.mark.asyncio
+async def test_complete_refused_if_account_became_managed(service, mails):
+    user = _solo(service)
+    token = _recovery(service, user)
+    ws = Workspace(id=uuid.uuid4(), name="Acme", visibility="shared")
+    boss = _solo(service, totp=False)
+    with service.session_factory() as db:
+        ws.owner_id = boss.id
+        db.add(ws)
+        db.flush()
+        db.add(
+            WorkspaceMembership(
+                user_id=user.id, workspace_id=ws.id, role=UserRole.viewer
+            )
+        )
+        # becomes managed: its private workspace is gone
+        db.query(Workspace).filter_by(owner_id=user.id).delete()
+        db.commit()
+    _, code = await _complete(service, token)
+    assert code == grpc.StatusCode.NOT_FOUND
+    with service.session_factory() as db:
+        assert db.get(User, user.id).totp_enabled_at is not None

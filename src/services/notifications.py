@@ -31,11 +31,17 @@ NOTIFICATION_TYPES = frozenset(
         "agent_connected",
         "agent_disconnected",
         "low_balance",
+        "security_recovery_requested",
     }
 )
 # Shown regardless of the caller's active workspace.
 USER_LEVEL_TYPES = frozenset(
-    {"invitation_received", "role_changed", "removed_from_workspace"}
+    {
+        "invitation_received",
+        "role_changed",
+        "removed_from_workspace",
+        "security_recovery_requested",
+    }
 )
 # Still visible after the caller left the workspace.
 MEMBERSHIP_EXEMPT_TYPES = frozenset({"invitation_received", "removed_from_workspace"})

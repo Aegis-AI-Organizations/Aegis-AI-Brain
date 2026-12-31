@@ -1564,8 +1564,27 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
         limit = request.limit if request.limit > 0 else 50
         offset = request.offset if request.offset >= 0 else 0
 
+        workspace_id = request.workspace_id
+        if identity["role"] != "superadmin":
+            # An admin only ever sees their active workspace.
+            active = str(identity.get("workspace_id") or "")
+            if not active or (
+                workspace_id and not self._same_uuid(workspace_id, active)
+            ):
+                context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+                return company_pb2.ListAuditLogsResponse()
+            workspace_id = active
+
+        workspace_uuid = None
+        if workspace_id:
+            try:
+                workspace_uuid = uuid.UUID(str(workspace_id))
+            except (ValueError, AttributeError, TypeError):
+                context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+                return company_pb2.ListAuditLogsResponse()
+
         logs, total = await asyncio.to_thread(
-            self._list_audit_logs_db_sync, limit, offset, request.workspace_id
+            self._list_audit_logs_db_sync, limit, offset, workspace_uuid
         )
 
         logs_entries = []
@@ -1588,6 +1607,13 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             logs=logs_entries,
             total=total,
         )
+
+    @staticmethod
+    def _same_uuid(a: str, b: str) -> bool:
+        try:
+            return uuid.UUID(str(a)) == uuid.UUID(str(b))
+        except (ValueError, AttributeError, TypeError):
+            return False
 
     def _list_audit_logs_db_sync(self, limit, offset, workspace_id=None):
         with self.session_factory() as db:

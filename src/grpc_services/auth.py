@@ -3,15 +3,17 @@ import unicodedata
 import hashlib
 import ipaddress
 import json
+import threading
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import asyncio
 import grpc
 import jwt
 import pyotp
-from sqlalchemy import delete, func
+from sqlalchemy import and_, delete, event, func, or_
 from sqlalchemy.exc import IntegrityError
 
 import aegis.v2.auth_pb2 as auth_pb2
@@ -54,6 +56,7 @@ from utils.token_utils import (
 from utils.email_utils import (
     build_security_recovery_url,
     send_password_reset_email,
+    send_security_alert_email,
     send_security_recovery_completed_email,
     send_security_recovery_requested_email,
     send_security_reset_email,
@@ -68,6 +71,19 @@ logger = logging.getLogger(__name__)
 
 # Rotation keeps the original expires_at, so this is also the session lifetime.
 REFRESH_TOKEN_TTL = timedelta(days=7)
+
+# Account-security actions shown to the user; admin actions (scans, members) are not.
+ACTIVITY_ACTION_PREFIXES = (
+    "login.",
+    "totp.",
+    "passkey.",
+    "password.",
+    "security.",
+    "session.",
+)
+ACTIVITY_DEFAULT_LIMIT = 20
+ALERT_MAX_PENDING = 50
+ACTIVITY_MAX_LIMIT = 50
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
 PASSKEY_NAME_MAX_LEN = 100  # WebauthnCredential.name is String(100)
@@ -121,6 +137,13 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         self._session_factory = None
         self.email_service = email_service or create_email_service()
         self._background_tasks: set[asyncio.Task] = set()
+        # Security-alert emails go through this pool: DB threads never block on
+        # the mail provider, and a failing provider can never affect an RPC.
+        self._alert_executor = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="security-alert"
+        )
+        # Bounds the pending alerts; overflow is dropped (best effort).
+        self._alert_slots = threading.BoundedSemaphore(ALERT_MAX_PENDING)
 
     @property
     def session_factory(self):
@@ -188,6 +211,60 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         metadata = dict(context.invocation_metadata() or ())
         return metadata.get("client-ip"), metadata.get("client-user-agent")
 
+    def _send_security_alert(
+        self, *, to: str, user_name: str, title: str, lines: list[str]
+    ) -> None:
+        """Send one alert email; swallows and logs (class name only) any error."""
+        try:
+            send_security_alert_email(
+                to=to,
+                user_name=user_name,
+                title=title,
+                lines=lines,
+                email_service=self.email_service,
+            )
+        except Exception as exc:
+            logger.error("Security alert email failed: %s", type(exc).__name__)
+
+    def _queue_alert(
+        self, *, to: str, user_name: str, title: str, lines: list[str]
+    ) -> None:
+        """Fire-and-forget alert. Call only AFTER the action is committed."""
+        if not self._alert_slots.acquire(blocking=False):
+            logger.error("Security alert dropped: queue full")
+            return
+
+        def job():
+            try:
+                self._send_security_alert(
+                    to=to, user_name=user_name, title=title, lines=lines
+                )
+            finally:
+                self._alert_slots.release()
+
+        try:
+            self._alert_executor.submit(job)
+        except Exception as exc:
+            self._alert_slots.release()
+            logger.error("Security alert not queued: %s", type(exc).__name__)
+
+    @staticmethod
+    def _is_new_device(db, user_id, browser: str | None, os: str | None) -> bool:
+        """True when the user already has sessions, none with this (browser, os).
+
+        Revoked sessions count as known; (None, None) equals (None, None); the
+        first-ever session of an account is never a new device. Must run
+        BEFORE the new session row is added.
+        """
+        known = db.query(UserSession.id).filter(UserSession.user_id == user_id)
+        if known.first() is None:
+            return False
+        same = known.filter(
+            UserSession.browser.is_not_distinct_from(browser),
+            UserSession.os.is_not_distinct_from(os),
+        )
+        return same.first() is None
+
     def _create_session_tokens(
         self,
         db,
@@ -204,6 +281,28 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             raise ValueError("No accessible workspace")
         device = parse_user_agent(user_agent)
         geo = lookup_geoip(ip_address)
+        if self._is_new_device(db, user.id, device["browser"], device["os"]):
+            when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            alert = {
+                "to": user.email,
+                "user_name": user.name or "",
+                "title": "Nouvelle connexion",
+                "lines": [
+                    "Une connexion à votre compte vient d'être effectuée depuis "
+                    "un nouvel appareil.",
+                    f"Navigateur : {device['browser'] or 'Inconnu'}",
+                    f"Système : {device['os'] or 'Inconnu'}",
+                    f"Adresse IP : {ip_address or 'Inconnue'}",
+                    f"Date : {when}",
+                ],
+            }
+            # Fires only once the login transaction is really committed.
+            event.listen(
+                db,
+                "after_commit",
+                lambda _session: self._queue_alert(**alert),
+                once=True,
+            )
         session = UserSession(
             id=session_id,
             user_id=user.id,
@@ -652,6 +751,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             try:
                 user.password_hash = hash_password(new_password)
                 reset_token.used_at = datetime.now(timezone.utc)
+                to, name = user.email, user.name or ""
+                db.add(
+                    AuditLog(
+                        user_id=user.id,
+                        workspace_id=user.workspace_id,
+                        action="password.reset_by_email",
+                        target_type="user",
+                        target_id=str(user.id),
+                    )
+                )
                 # A stolen-password session must not survive a reset: kill every
                 # session (DB + Redis), so access tokens die now and other devices
                 # get a clean INVALID_TOKEN instead of a false reuse alert.
@@ -663,11 +772,20 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     RefreshToken.revoked == False,  # noqa: E712
                 ).update({"revoked": True}, synchronize_session=False)
                 db.commit()
-                return AuthErrorCode.SUCCESS
             except Exception:
                 db.rollback()
                 logger.exception("Database error during reset-password")
                 return AuthErrorCode.DB_ERROR
+            self._queue_alert(
+                to=to,
+                user_name=name,
+                title="Mot de passe modifié",
+                lines=[
+                    "Votre mot de passe vient d'être réinitialisé à l'aide du "
+                    "lien reçu par email."
+                ],
+            )
+            return AuthErrorCode.SUCCESS
 
     async def ResetPassword(
         self, request: auth_pb2.ResetPasswordRequest, context
@@ -1126,7 +1244,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         workspace_id=None,
     ) -> AuthErrorCode:
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND
 
@@ -1134,6 +1252,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return AuthErrorCode.INVALID_CREDENTIALS
 
             try:
+                to, name = user.email, user.name or ""
                 user.password_hash = hash_password(new_pwd)
                 self._revoke_sessions_sync(
                     db, user_id, current_session_id, "password_change"
@@ -1148,10 +1267,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                 )
                 db.commit()
-                return AuthErrorCode.SUCCESS
             except Exception:
                 db.rollback()
                 return AuthErrorCode.DB_ERROR
+            self._queue_alert(
+                to=to,
+                user_name=name,
+                title="Mot de passe modifié",
+                lines=["Le mot de passe de votre compte vient d'être modifié."],
+            )
+            return AuthErrorCode.SUCCESS
 
     @with_identity(verified_only=True)
     async def UpdatePassword(
@@ -1210,7 +1335,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
     def _start_totp_enrollment_db_sync(self, user_id: str):
         with self.session_factory() as db:
-            user = db.query(User).filter(User.id == user_id).first()
+            user = db.query(User).filter(User.id == uuid.UUID(user_id)).first()
             if not user:
                 return AuthErrorCode.USER_NOT_FOUND, None, None
 
@@ -1263,6 +1388,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return AuthErrorCode.INVALID_CREDENTIALS, []
             try:
                 user.totp_enabled_at = datetime.now(timezone.utc)
+                to, name = user.email, user.name or ""
                 self._revoke_sessions_sync(
                     db, user_id, current_session_id, "totp_enabled"
                 )
@@ -1277,10 +1403,19 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
                 codes = recovery_codes.replace_codes(db, user.id)
                 db.commit()
-                return AuthErrorCode.SUCCESS, codes
             except Exception:
                 db.rollback()
                 return AuthErrorCode.DB_ERROR, []
+            self._queue_alert(
+                to=to,
+                user_name=name,
+                title="Authentification à deux facteurs activée",
+                lines=[
+                    "L'authentification à deux facteurs vient d'être activée sur "
+                    "votre compte."
+                ],
+            )
+            return AuthErrorCode.SUCCESS, codes
 
     @with_identity(verified_only=True)
     async def ConfirmTotpEnrollment(
@@ -1340,6 +1475,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
 
             try:
                 user.totp_secret_encrypted = None
+                to, name = user.email, user.name or ""
                 user.totp_enabled_at = None
                 user.totp_last_used_step = None
                 # Codes live while any second factor remains (a passkey).
@@ -1360,10 +1496,19 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                 )
                 db.commit()
-                return AuthErrorCode.SUCCESS
             except Exception:
                 db.rollback()
                 return AuthErrorCode.DB_ERROR
+            self._queue_alert(
+                to=to,
+                user_name=name,
+                title="Authentification à deux facteurs désactivée",
+                lines=[
+                    "L'authentification à deux facteurs vient d'être désactivée "
+                    "sur votre compte."
+                ],
+            )
+            return AuthErrorCode.SUCCESS
 
     @with_identity(verified_only=True)
     async def DisableTotp(
@@ -2148,6 +2293,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return AuthErrorCode.INVALID_TOKEN, []
 
             try:
+                to, name = user.email, user.name or ""
                 codes = recovery_codes.replace_codes(db, user.id)
                 db.add(
                     AuditLog(
@@ -2159,10 +2305,19 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                 )
                 db.commit()
-                return AuthErrorCode.SUCCESS, codes
             except Exception:
                 db.rollback()
                 return AuthErrorCode.DB_ERROR, []
+            self._queue_alert(
+                to=to,
+                user_name=name,
+                title="Codes de secours régénérés",
+                lines=[
+                    "De nouveaux codes de secours ont été générés ; les "
+                    "précédents ne fonctionnent plus."
+                ],
+            )
+            return AuthErrorCode.SUCCESS, codes
 
     @with_identity(verified_only=True)
     async def RegenerateRecoveryCodes(
@@ -2347,8 +2502,16 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                         target_id=str(cred.id),
                     )
                 )
+                to, uname = user.email, user.name or ""
                 db.commit()
-                return AuthErrorCode.SUCCESS, self._passkey_info(cred), codes
+                info = self._passkey_info(cred)
+                self._queue_alert(
+                    to=to,
+                    user_name=uname,
+                    title="Passkey ajoutée",
+                    lines=[f"Une passkey a été ajoutée à votre compte : {clean_name}"],
+                )
+                return AuthErrorCode.SUCCESS, info, codes
             except IntegrityError:
                 db.rollback()
                 return AuthErrorCode.ALREADY_EXISTS, None, []
@@ -2456,6 +2619,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             if cred is None:
                 return AuthErrorCode.NOT_FOUND
             try:
+                to, uname, cred_name = user.email, user.name or "", cred.name
                 db.delete(cred)
                 db.flush()
                 # Codes live while a second factor remains (TOTP or a passkey).
@@ -2476,6 +2640,14 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                 )
                 db.commit()
+                self._queue_alert(
+                    to=to,
+                    user_name=uname,
+                    title="Passkey supprimée",
+                    lines=[
+                        f"Une passkey a été supprimée de votre compte : {cred_name}"
+                    ],
+                )
                 return AuthErrorCode.SUCCESS
             except Exception as exc:
                 db.rollback()
@@ -3037,6 +3209,66 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         return auth_pb2.ListSessionsResponse(
             sessions=[auth_pb2.SessionInfo(**row) for row in rows]
         )
+
+    def _list_my_activity_db_sync(
+        self, user_id: str, limit: int, offset: int
+    ) -> tuple[list[AuditLog], int]:
+        try:
+            uid = uuid.UUID(str(user_id))
+        except (ValueError, AttributeError, TypeError):
+            return [], 0
+        with self.session_factory() as db:
+            query = db.query(AuditLog).filter(
+                or_(
+                    AuditLog.user_id == uid,
+                    and_(
+                        AuditLog.target_type == "user",
+                        AuditLog.target_id == str(uid),
+                        AuditLog.action == "security.reset_by_owner",
+                    ),
+                ),
+                or_(
+                    *[
+                        AuditLog.action.startswith(p, autoescape=True)
+                        for p in ACTIVITY_ACTION_PREFIXES
+                    ]
+                ),
+            )
+            total = query.count()
+            rows = (
+                query.order_by(AuditLog.timestamp.desc())
+                .limit(limit)
+                .offset(offset)
+                .all()
+            )
+            return rows, total
+
+    @with_identity(verified_only=True)
+    async def ListMyActivity(
+        self, request: auth_pb2.ListMyActivityRequest, context, identity
+    ) -> auth_pb2.ListMyActivityResponse:
+        limit = request.limit if request.limit > 0 else ACTIVITY_DEFAULT_LIMIT
+        limit = min(limit, ACTIVITY_MAX_LIMIT)
+        offset = max(request.offset, 0)
+        user_id = identity["user_id"]
+        rows, total = await asyncio.to_thread(
+            self._list_my_activity_db_sync, user_id, limit, offset
+        )
+        entries = []
+        caller = str(uuid.UUID(str(user_id)))
+        for row in rows:
+            actor_is_me = str(row.user_id) == caller
+            entry = auth_pb2.ActivityEntry(
+                id=str(row.id),
+                action=row.action,
+                # Another user's IP is never shown (reset target vs. owner).
+                ip_address=(row.ip_address or "") if actor_is_me else "",
+                actor_is_me=actor_is_me,
+            )
+            if row.timestamp:
+                entry.timestamp.FromDatetime(row.timestamp)
+            entries.append(entry)
+        return auth_pb2.ListMyActivityResponse(entries=entries, total=total)
 
     def _revoke_session_db_sync(self, user_id: str, session_id: str) -> AuthErrorCode:
         try:

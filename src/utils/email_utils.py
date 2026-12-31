@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime, timezone
-from html import escape
+from html import escape, unescape
 from urllib.parse import urlencode
 
 from config.config import (
@@ -534,6 +534,51 @@ def send_security_reset_email(
     """Notify a member their security was reset. Delivery errors propagate."""
     subject, html_body, text_body = render_security_reset_email(
         user_name=user_name, workspace_name=workspace_name, reset_at=reset_at
+    )
+    service = email_service or create_email_service()
+    service.send_email(to, subject, html_body, text_body)
+    return True
+
+
+def render_security_alert_email(
+    *,
+    user_name: str,
+    title: str,
+    lines: list[str],
+) -> tuple[str, str, str]:
+    user_name = (user_name or "").strip()
+    lines = [line for line in lines if line]
+    text_body, html_body = _build_email_parts(
+        recipient_name=user_name,
+        greeting=f"Bonjour {user_name}," if user_name else "Bonjour,",
+        company_name=BRAND_NAME,
+        action_url=f"{FRONTEND_BASE_URL.rstrip('/')}/login",
+        action_label="Me connecter",
+        eyebrow="Alerte de sécurité",
+        headline=title,
+        subheadline=lines[0] if lines else "",
+        intro_sentence="",
+        body_sentence=" · ".join(lines[1:]),
+        security_note=(
+            "Si ce n'est pas vous, changez votre mot de passe et retirez vos passkeys."
+        ),
+        preheader=title,
+    )
+    # _build_email_parts pre-escapes the text body; undo it for plain text.
+    return title, html_body, unescape(text_body)
+
+
+def send_security_alert_email(
+    *,
+    to: str,
+    user_name: str,
+    title: str,
+    lines: list[str],
+    email_service: EmailService | None = None,
+) -> bool:
+    """Notify a user of a sensitive account change. Delivery errors propagate."""
+    subject, html_body, text_body = render_security_alert_email(
+        user_name=user_name, title=title, lines=lines
     )
     service = email_service or create_email_service()
     service.send_email(to, subject, html_body, text_body)

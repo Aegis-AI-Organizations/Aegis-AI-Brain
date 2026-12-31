@@ -40,3 +40,14 @@ def reset_broadcaster():
     yield
     broadcaster.loop = None
     broadcaster.queues = set()
+
+
+@pytest.fixture(autouse=True)
+def no_real_smtp(monkeypatch):
+    """AuthService() would otherwise build a Mailpit client and try real SMTP
+    for security-alert emails sent by tests that use the default service."""
+    from unittest.mock import MagicMock
+
+    monkeypatch.setattr(
+        "grpc_services.auth.create_email_service", lambda *a, **k: MagicMock()
+    )

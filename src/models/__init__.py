@@ -16,6 +16,7 @@ from models.notification import Notification
 from models.recovery_code import RecoveryCode
 from models.webauthn_credential import WebauthnCredential
 from models.security_recovery_request import SecurityRecoveryRequest
+from models.trusted_device import TrustedDevice
 
 __all__ = [
     "Base",
@@ -40,4 +41,5 @@ __all__ = [
     "RecoveryCode",
     "WebauthnCredential",
     "SecurityRecoveryRequest",
+    "TrustedDevice",
 ]

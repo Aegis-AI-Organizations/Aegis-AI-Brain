@@ -18,6 +18,7 @@ from models.notification import Notification
 from models.recovery_code import RecoveryCode
 from models.refresh_token import RefreshToken
 from models.security_recovery_request import SecurityRecoveryRequest
+from models.trusted_device import TrustedDevice
 from models.user import User, UserRole
 from models.user_session import UserSession
 from models.webauthn_credential import WebauthnCredential
@@ -887,3 +888,24 @@ async def test_complete_refused_if_account_became_managed(service, mails):
     assert code == grpc.StatusCode.NOT_FOUND
     with service.session_factory() as db:
         assert db.get(User, user.id).totp_enabled_at is not None
+
+
+@pytest.mark.asyncio
+async def test_complete_deletes_only_the_users_trusted_devices(service, mails):
+    user = _solo(service)
+    other = _solo(service)
+    with service.session_factory() as db:
+        db.add(TrustedDevice(user_id=user.id, token_hash="u1"))
+        db.add(TrustedDevice(user_id=user.id, token_hash="u2"))
+        db.add(TrustedDevice(user_id=other.id, token_hash="x1"))
+        db.commit()
+    token = _recovery(service, user)
+    # a failed attempt (wrong password) must not wipe anything
+    await _complete(service, token, "wrong")
+    with service.session_factory() as db:
+        assert db.query(TrustedDevice).filter_by(user_id=user.id).count() == 2
+    resp, code = await _complete(service, token)
+    assert code is None and resp.success is True
+    with service.session_factory() as db:
+        assert db.query(TrustedDevice).filter_by(user_id=user.id).count() == 0
+        assert db.query(TrustedDevice).filter_by(user_id=other.id).count() == 1

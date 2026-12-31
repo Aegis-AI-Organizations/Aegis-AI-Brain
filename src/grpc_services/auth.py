@@ -14,7 +14,7 @@ import grpc
 import jwt
 import pyotp
 from sqlalchemy import and_, delete, event, func, or_
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 import aegis.v2.auth_pb2 as auth_pb2
 import aegis.v2.auth_pb2_grpc as auth_pb2_grpc
@@ -42,6 +42,7 @@ from services import (
     webauthn_challenges,
     webauthn_service,
 )
+from models.trusted_device import TrustedDevice
 from models.webauthn_credential import WebauthnCredential
 from models.security_recovery_request import SecurityRecoveryRequest
 from services import owner_reset_rate_limit, recovery_rate_limit
@@ -83,6 +84,8 @@ ACTIVITY_ACTION_PREFIXES = (
 )
 ACTIVITY_DEFAULT_LIMIT = 20
 ALERT_MAX_PENDING = 50
+TRUSTED_DEVICE_MAX = 20  # per user; the oldest last_seen_at is evicted
+DEVICE_TOKEN_MAX_LEN = 200  # longer client values are treated as unknown
 ACTIVITY_MAX_LIMIT = 50
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
@@ -249,21 +252,68 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             logger.error("Security alert not queued: %s", type(exc).__name__)
 
     @staticmethod
-    def _is_new_device(db, user_id, browser: str | None, os: str | None) -> bool:
-        """True when the user already has sessions, none with this (browser, os).
+    def _resolve_trusted_device(
+        db, user_id, device_token: str | None
+    ) -> tuple[bool, str]:
+        """Returns (is_new_device, token_to_return). Never logs the token.
 
-        Revoked sessions count as known; (None, None) equals (None, None); the
-        first-ever session of an account is never a new device. Must run
-        BEFORE the new session row is added.
+        Only a token stored for THIS user is known (it then gets last_seen_at
+        refreshed and is returned as is). Anything else is a new device: a fresh
+        token is stored (hash only), keeping at most TRUSTED_DEVICE_MAX per user.
+        The first-ever session of an account is a new device but never alerts
+        (decided by the caller). Must run BEFORE the new session row is added.
         """
-        known = db.query(UserSession.id).filter(UserSession.user_id == user_id)
-        if known.first() is None:
-            return False
-        same = known.filter(
-            UserSession.browser.is_not_distinct_from(browser),
-            UserSession.os.is_not_distinct_from(os),
-        )
-        return same.first() is None
+        now = datetime.now(timezone.utc)
+        if device_token and len(device_token) > DEVICE_TOKEN_MAX_LEN:
+            device_token = None
+        try:
+            # A failure here must never break the login: roll back to the
+            # savepoint, treat the device as new and issue no token.
+            with db.begin_nested():
+                if device_token:
+                    known = (
+                        db.query(TrustedDevice)
+                        .filter(
+                            TrustedDevice.user_id == user_id,
+                            TrustedDevice.token_hash == hash_token(device_token),
+                        )
+                        .first()
+                    )
+                    if known is not None:
+                        known.last_seen_at = now
+                        db.flush()
+                        return False, device_token
+                raw = generate_opaque_token("aegis_dev_")
+                db.add(
+                    TrustedDevice(
+                        user_id=user_id,
+                        token_hash=hash_token(raw),
+                        created_at=now,
+                        last_seen_at=now,
+                    )
+                )
+                db.flush()
+                overflow = (
+                    db.query(TrustedDevice.id)
+                    .filter(TrustedDevice.user_id == user_id)
+                    .order_by(
+                        TrustedDevice.last_seen_at.desc(),
+                        TrustedDevice.created_at.desc(),
+                        TrustedDevice.id.desc(),
+                    )
+                    .offset(TRUSTED_DEVICE_MAX)
+                    .all()
+                )
+                if overflow:
+                    db.execute(
+                        delete(TrustedDevice).where(
+                            TrustedDevice.id.in_([row.id for row in overflow])
+                        )
+                    )
+            return True, raw
+        except SQLAlchemyError as exc:
+            logger.error("Trusted device update failed: %s", type(exc).__name__)
+            return True, ""
 
     def _create_session_tokens(
         self,
@@ -271,7 +321,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         user: User,
         ip_address: str | None = None,
         user_agent: str | None = None,
-    ) -> tuple[str, str]:
+        device_token: str | None = None,
+        track_device: bool = True,
+    ) -> tuple[str, str, str]:
+        """Opens a session; returns (access_token, refresh_token, device_token)."""
         # Client-controlled values: bound them to the column sizes.
         ip_address = _sanitize_ip(ip_address)
         user_agent = user_agent[:USER_AGENT_MAX_LEN] if user_agent else None
@@ -281,7 +334,28 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             raise ValueError("No accessible workspace")
         device = parse_user_agent(user_agent)
         geo = lookup_geoip(ip_address)
-        if self._is_new_device(db, user.id, device["browser"], device["os"]):
+        # First-ever login = no earlier login audit entry. Signup/setup sessions
+        # write none, and a wipe (recovery/reset) or the rollout leaves earlier
+        # entries, so those cases still alert. Must run BEFORE this login's
+        # own audit row is added.
+        is_new_device, alert_wanted = False, False
+        if track_device:
+            has_logged_in = (
+                db.query(AuditLog.id)
+                .filter(
+                    AuditLog.user_id == user.id,
+                    AuditLog.action.in_(("login.success", "login.passkey_success")),
+                )
+                .first()
+                is not None
+            )
+            is_new_device, device_token = self._resolve_trusted_device(
+                db, user.id, device_token
+            )
+            alert_wanted = is_new_device and has_logged_in
+        else:
+            device_token = ""
+        if alert_wanted:
             when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             alert = {
                 "to": user.email,
@@ -325,7 +399,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 expires_at=datetime.now(timezone.utc) + REFRESH_TOKEN_TTL,
             )
         )
-        return access_token, raw_refresh_token
+        return access_token, raw_refresh_token, device_token
 
     @staticmethod
     def _notify_pending_invitations(db, user):
@@ -407,8 +481,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
                 db.flush()
                 self._notify_pending_invitations(db, user)
-                access_token, refresh_token = self._create_session_tokens(
-                    db, user, ip_address, user_agent
+                access_token, refresh_token, _ = self._create_session_tokens(
+                    db, user, ip_address, user_agent, track_device=False
                 )
                 db.commit()
                 return (access_token, refresh_token), AuthErrorCode.SUCCESS
@@ -512,8 +586,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return (mfa_token, methods), AuthErrorCode.REQUIRES_TOTP
 
             try:
-                access_token, raw_refresh_token = self._create_session_tokens(
-                    db, user, ip_address, user_agent
+                (
+                    access_token,
+                    raw_refresh_token,
+                    device_token,
+                ) = self._create_session_tokens(
+                    db, user, ip_address, user_agent, request.device_token
                 )
                 db.add(
                     AuditLog(
@@ -531,7 +609,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 logger.exception(f"Database error during login for user ID: {user.id}")
                 return None, AuthErrorCode.DB_ERROR
 
-            return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
+            return (
+                access_token,
+                raw_refresh_token,
+                device_token,
+            ), AuthErrorCode.SUCCESS
 
     def _switch_workspace_db_sync(
         self, user_id: str, workspace_id: str, session_id: str | None
@@ -633,8 +715,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     user.workspace.deployment_token = hash_token(agent_token)
                     user.workspace.deployment_token_expires_at = agent_token_expires_at
                 invitation.used_at = datetime.now(timezone.utc)
-                access_token, refresh_token = self._create_session_tokens(
-                    db, user, ip_address, user_agent
+                access_token, refresh_token, _ = self._create_session_tokens(
+                    db, user, ip_address, user_agent, track_device=False
                 )
                 db.commit()
                 return (
@@ -764,6 +846,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 # A stolen-password session must not survive a reset: kill every
                 # session (DB + Redis), so access tokens die now and other devices
                 # get a clean INVALID_TOKEN instead of a false reuse alert.
+                db.execute(
+                    delete(TrustedDevice).where(TrustedDevice.user_id == user.id)
+                )
                 self._revoke_sessions_sync(db, user.id, None, "password_reset")
                 # Legacy refresh tokens predating sessions have no session to kill.
                 db.query(RefreshToken).filter(
@@ -894,9 +979,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 context.set_details("Internal authentication error")
             return auth_pb2.LoginResponse()
 
-        access_token, refresh_token = result
+        access_token, refresh_token, device_token = result
         return auth_pb2.LoginResponse(
-            access_token=access_token, refresh_token=refresh_token
+            access_token=access_token,
+            refresh_token=refresh_token,
+            device_token=device_token,
         )
 
     def _refresh_db_sync(self, refresh_token: str):
@@ -1621,6 +1708,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 db.execute(
                     delete(RecoveryCode).where(RecoveryCode.user_id == target_uuid)
                 )
+                db.execute(
+                    delete(TrustedDevice).where(TrustedDevice.user_id == target_uuid)
+                )
                 self._revoke_sessions_sync(db, target_id, None, "security_reset")
                 # Legacy refresh tokens predating sessions have no session to kill.
                 db.query(RefreshToken).filter(
@@ -2166,6 +2256,9 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                 )
                 db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user_id))
+                db.execute(
+                    delete(TrustedDevice).where(TrustedDevice.user_id == user_id)
+                )
                 self._revoke_sessions_sync(db, str(user_id), None, "security_recovery")
                 # Legacy refresh tokens predating sessions have no session to kill.
                 db.query(RefreshToken).filter(
@@ -2899,8 +2992,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             try:
                 credential.sign_count = new_count
                 credential.last_used_at = datetime.now(timezone.utc)
-                access_token, raw_refresh_token = self._create_session_tokens(
-                    db, user, ip_address, user_agent
+                (
+                    access_token,
+                    raw_refresh_token,
+                    device_token,
+                ) = self._create_session_tokens(
+                    db, user, ip_address, user_agent, request.device_token
                 )
                 db.add(
                     AuditLog(
@@ -2921,7 +3018,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     type(exc).__name__,
                 )
                 return None, AuthErrorCode.DB_ERROR
-            return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
+            return (
+                access_token,
+                raw_refresh_token,
+                device_token,
+            ), AuthErrorCode.SUCCESS
 
     async def FinishPasskeyLogin(
         self, request: auth_pb2.FinishPasskeyLoginRequest, context
@@ -2942,9 +3043,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             return auth_pb2.FinishPasskeyLoginResponse()
 
         if code == AuthErrorCode.SUCCESS:
-            access_token, refresh_token = result
+            access_token, refresh_token, device_token = result
             return auth_pb2.FinishPasskeyLoginResponse(
-                access_token=access_token, refresh_token=refresh_token
+                access_token=access_token,
+                refresh_token=refresh_token,
+                device_token=device_token,
             )
         if code == AuthErrorCode.RATE_LIMITED:
             context.set_code(grpc.StatusCode.RESOURCE_EXHAUSTED)
@@ -3039,8 +3142,12 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 return None, AuthErrorCode.INVALID_CREDENTIALS
 
             try:
-                access_token, raw_refresh_token = self._create_session_tokens(
-                    db, user, ip_address, user_agent
+                (
+                    access_token,
+                    raw_refresh_token,
+                    device_token,
+                ) = self._create_session_tokens(
+                    db, user, ip_address, user_agent, request.device_token
                 )
                 db.add(
                     AuditLog(
@@ -3071,7 +3178,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
                 return None, AuthErrorCode.DB_ERROR
 
-            return (access_token, raw_refresh_token), AuthErrorCode.SUCCESS
+            return (
+                access_token,
+                raw_refresh_token,
+                device_token,
+            ), AuthErrorCode.SUCCESS
 
     async def VerifyTotpLogin(
         self, request: auth_pb2.VerifyTotpLoginRequest, context
@@ -3103,9 +3214,11 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 context.set_details("Internal authentication error")
             return auth_pb2.VerifyTotpLoginResponse()
 
-        access_token, refresh_token = result
+        access_token, refresh_token, device_token = result
         return auth_pb2.VerifyTotpLoginResponse(
-            access_token=access_token, refresh_token=refresh_token
+            access_token=access_token,
+            refresh_token=refresh_token,
+            device_token=device_token,
         )
 
     # ------------------------------------------------------------------

@@ -73,7 +73,7 @@ def service():
     svc = AuthService()
     svc._session_factory = sessionmaker(engine, expire_on_commit=False)
     with patch.object(
-        AuthService, "_create_session_tokens", return_value=("access", "refresh")
+        AuthService, "_create_session_tokens", return_value=("access", "refresh", "dev")
     ):
         yield svc
     engine.dispose()

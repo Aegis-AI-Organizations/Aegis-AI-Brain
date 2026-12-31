@@ -13,6 +13,7 @@ from models import Base
 from models.audit_log import AuditLog
 from models.password_reset_token import PasswordResetToken
 from models.user import User
+from models.trusted_device import TrustedDevice
 from models.user_session import UserSession
 from models.webauthn_credential import WebauthnCredential
 from utils.auth_utils import hash_password
@@ -136,6 +137,16 @@ def _ua_ctx(ua=CHROME_WIN, ip=IP):
 def _seed_session(service, user, browser="Firefox", os="Linux"):
     with service.session_factory() as db:
         db.add(UserSession(user_id=user.id, browser=browser, os=os))
+        # An earlier real login: this is what makes it not the first-ever one.
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                workspace_id=user.workspace_id,
+                action="login.success",
+                target_type="user",
+                target_id=str(user.id),
+            )
+        )
         db.commit()
 
 
@@ -227,6 +238,25 @@ async def test_reset_by_email_alert_and_audit_row(service):
             .one()
         )
         assert row.user_id == user.id and row.target_id == str(user.id)
+
+
+@pytest.mark.asyncio
+async def test_reset_by_email_deletes_only_the_users_trusted_devices(service):
+    user, _ = _make_user(service)
+    other, _ = _make_user(service)
+    with service.session_factory() as db:
+        db.add(TrustedDevice(user_id=user.id, token_hash="u1"))
+        db.add(TrustedDevice(user_id=other.id, token_hash="x1"))
+        db.commit()
+    resp, _ = await _reset(service, "invalid-token")
+    assert resp.success is False
+    with service.session_factory() as db:
+        assert db.query(TrustedDevice).count() == 2
+    resp, _ = await _reset(service, _reset_token(service, user))
+    assert resp.success is True
+    with service.session_factory() as db:
+        assert db.query(TrustedDevice).filter_by(user_id=user.id).count() == 0
+        assert db.query(TrustedDevice).filter_by(user_id=other.id).count() == 1
 
 
 @pytest.mark.asyncio
@@ -460,10 +490,13 @@ async def test_passkey_delete_email_failure_does_not_fail_or_undo_action(service
 # ---- New-device login --------------------------------------------------------
 
 
-async def _login(service, user, ua=CHROME_WIN, ip=IP):
+async def _login(service, user, ua=CHROME_WIN, ip=IP, device_token=""):
     ctx = _ua_ctx(ua, ip)
     resp = await service.Login(
-        auth_pb2.LoginRequest(email=user.email, password="pw"), ctx
+        auth_pb2.LoginRequest(
+            email=user.email, password="pw", device_token=device_token
+        ),
+        ctx,
     )
     return resp, ctx
 
@@ -481,18 +514,19 @@ async def test_first_login_never_alerts(service):
 
 
 @pytest.mark.asyncio
-async def test_second_login_same_browser_os_no_alert(service):
+async def test_second_login_with_device_token_no_alert(service):
     user, _ = _make_user(service)
-    await _login(service, user)
-    await _login(service, user)
-    await _login(service, user, ip="198.51.100.4")
+    first, _ = await _login(service, user)
+    token = first.device_token
+    await _login(service, user, device_token=token)
+    await _login(service, user, ip="198.51.100.4", device_token=token)
     assert _mail(service).sent == []
 
 
 @pytest.mark.asyncio
-async def test_login_other_browser_alerts_once_with_ip_and_browser(service):
+async def test_login_without_device_token_alerts_once_with_ip_and_browser(service):
     user, _ = _make_user(service)
-    _seed_session(service, user)  # Firefox / Linux
+    _seed_session(service, user)  # an earlier session, no trusted device
     resp, _ = await _login(service, user)
     assert resp.access_token
     mails = _new_device_mails(service)
@@ -502,36 +536,8 @@ async def test_login_other_browser_alerts_once_with_ip_and_browser(service):
     for needle in ("Chrome", "Windows", IP, "UTC"):
         assert needle in text and needle in html
     assert "login.success" in _mail(service).actions_at_send[0]
-    # The same device again: known now, no second alert.
-    await _login(service, user)
-    assert len(_new_device_mails(service)) == 1
-
-
-@pytest.mark.asyncio
-async def test_revoked_session_still_counts_as_known_device(service):
-    user, _ = _make_user(service)
-    with service.session_factory() as db:
-        db.add(
-            UserSession(
-                user_id=user.id,
-                browser="Chrome",
-                os="Windows",
-                revoked_at=datetime.now(timezone.utc),
-            )
-        )
-        db.commit()
-    await _login(service, user)
-    assert _mail(service).sent == []
-
-
-@pytest.mark.asyncio
-async def test_none_browser_os_equal_to_none(service):
-    user, _ = _make_user(service)
-    _seed_session(service, user, browser=None, os=None)
-    await _login(service, user, ua="curl/8.0")
-    assert _mail(service).sent == []
-    # ...but a known browser against a (None, None) history is a new device.
-    await _login(service, user, ua=CHROME_WIN)
+    # The same device again, with the issued token: known, no second alert.
+    await _login(service, user, device_token=resp.device_token)
     assert len(_new_device_mails(service)) == 1
 
 

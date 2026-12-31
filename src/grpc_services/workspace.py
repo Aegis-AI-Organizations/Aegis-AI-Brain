@@ -1564,9 +1564,24 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
         limit = request.limit if request.limit > 0 else 50
         offset = request.offset if request.offset >= 0 else 0
 
-        logs, total = await asyncio.to_thread(
-            self._list_audit_logs_db_sync, limit, offset, request.workspace_id
-        )
+        workspace_id = request.workspace_id
+        if identity["role"] != "superadmin":
+            # An admin only ever sees their active workspace.
+            active = str(identity.get("workspace_id") or "")
+            if not active or (
+                workspace_id and not self._same_uuid(workspace_id, active)
+            ):
+                context.set_code(grpc.StatusCode.PERMISSION_DENIED)
+                return company_pb2.ListAuditLogsResponse()
+            workspace_id = active
+
+        try:
+            logs, total = await asyncio.to_thread(
+                self._list_audit_logs_db_sync, limit, offset, workspace_id
+            )
+        except ValueError:
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            return company_pb2.ListAuditLogsResponse()
 
         logs_entries = []
         for log in logs:
@@ -1589,11 +1604,20 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             total=total,
         )
 
+    @staticmethod
+    def _same_uuid(a: str, b: str) -> bool:
+        try:
+            return uuid.UUID(str(a)) == uuid.UUID(str(b))
+        except (ValueError, AttributeError, TypeError):
+            return False
+
     def _list_audit_logs_db_sync(self, limit, offset, workspace_id=None):
         with self.session_factory() as db:
             query = db.query(AuditLog)
             if workspace_id:
-                query = query.filter(AuditLog.workspace_id == workspace_id)
+                query = query.filter(
+                    AuditLog.workspace_id == uuid.UUID(str(workspace_id))
+                )
 
             total = query.count()
             logs = (

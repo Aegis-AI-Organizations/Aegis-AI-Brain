@@ -2884,7 +2884,10 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     )
                 except webauthn_service.WebauthnVerificationError:
                     return _fail(db, user.id)
-                if self._account_check(user) is not None:
+                if (
+                    self._account_check(user) is not None
+                    or user.activation_status != UserActivationStatus.active
+                ):
                     return _fail(db, user.id)
             except Exception as exc:
                 db.rollback()
@@ -2984,6 +2987,13 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         with self.session_factory() as db:
             user = db.query(User).filter(User.id == user_uuid).first()
             if not user:
+                return None, AuthErrorCode.INVALID_TOKEN
+            # Deactivated since the first factor: answer like a bad MFA token
+            # (no leak) and verify no code, so no TOTP failure is counted.
+            if (
+                not user.is_active
+                or user.activation_status != UserActivationStatus.active
+            ):
                 return None, AuthErrorCode.INVALID_TOKEN
 
             submitted = request.code or ""

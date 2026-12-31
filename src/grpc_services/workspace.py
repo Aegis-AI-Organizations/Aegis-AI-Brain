@@ -1575,13 +1575,17 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 return company_pb2.ListAuditLogsResponse()
             workspace_id = active
 
-        try:
-            logs, total = await asyncio.to_thread(
-                self._list_audit_logs_db_sync, limit, offset, workspace_id
-            )
-        except ValueError:
-            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
-            return company_pb2.ListAuditLogsResponse()
+        workspace_uuid = None
+        if workspace_id:
+            try:
+                workspace_uuid = uuid.UUID(str(workspace_id))
+            except (ValueError, AttributeError, TypeError):
+                context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+                return company_pb2.ListAuditLogsResponse()
+
+        logs, total = await asyncio.to_thread(
+            self._list_audit_logs_db_sync, limit, offset, workspace_uuid
+        )
 
         logs_entries = []
         for log in logs:
@@ -1615,9 +1619,7 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
         with self.session_factory() as db:
             query = db.query(AuditLog)
             if workspace_id:
-                query = query.filter(
-                    AuditLog.workspace_id == uuid.UUID(str(workspace_id))
-                )
+                query = query.filter(AuditLog.workspace_id == workspace_id)
 
             total = query.count()
             logs = (

@@ -170,3 +170,21 @@ async def test_response_has_no_details_and_missing_ip(service):
         "timestamp",
         "actor_is_me",
     }
+
+
+@pytest.mark.asyncio
+async def test_reset_target_never_sees_owner_ip(service):
+    owner, member = uuid.uuid4(), uuid.uuid4()
+    _log(
+        service,
+        owner,
+        "security.reset_by_owner",
+        target_type="user",
+        target_id=str(member),
+        ip_address="198.51.100.9",
+    )
+    owner_view = await _list(service, owner)
+    member_view = await _list(service, member)
+    assert owner_view.entries[0].ip_address == "198.51.100.9"
+    assert member_view.entries[0].ip_address == ""
+    assert "198.51.100.9" not in str(member_view)

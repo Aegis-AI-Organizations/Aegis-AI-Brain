@@ -620,3 +620,22 @@ async def test_login_paths_share_detection(service):
     )
     assert resp.access_token, pctx.set_details.call_args
     assert len(_new_device_mails(service)) == 4
+
+
+def test_alert_queue_is_bounded_and_drops_on_overflow(service):
+    sent = []
+
+    class _Held:
+        def submit(self, fn, *args, **kwargs):
+            sent.append((fn, args, kwargs))  # never runs: simulates a backlog
+
+    service._alert_executor = _Held()
+    for _ in range(500):
+        service._queue_alert(to="a@b.com", user_name="U", title="T", lines=[])
+    assert 0 < len(sent) < 500
+    # Running a queued job frees a slot again.
+    with patch("grpc_services.auth.send_security_alert_email"):
+        sent[0][0](*sent[0][1], **sent[0][2])
+    before = len(sent)
+    service._queue_alert(to="a@b.com", user_name="U", title="T", lines=[])
+    assert len(sent) == before + 1

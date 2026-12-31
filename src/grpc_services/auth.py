@@ -3,6 +3,7 @@ import unicodedata
 import hashlib
 import ipaddress
 import json
+import threading
 import logging
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -81,6 +82,7 @@ ACTIVITY_ACTION_PREFIXES = (
     "session.",
 )
 ACTIVITY_DEFAULT_LIMIT = 20
+ALERT_MAX_PENDING = 50
 ACTIVITY_MAX_LIMIT = 50
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
@@ -140,6 +142,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         self._alert_executor = ThreadPoolExecutor(
             max_workers=2, thread_name_prefix="security-alert"
         )
+        # Bounds the pending alerts; overflow is dropped (best effort).
+        self._alert_slots = threading.BoundedSemaphore(ALERT_MAX_PENDING)
 
     @property
     def session_factory(self):
@@ -226,15 +230,22 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         self, *, to: str, user_name: str, title: str, lines: list[str]
     ) -> None:
         """Fire-and-forget alert. Call only AFTER the action is committed."""
+        if not self._alert_slots.acquire(blocking=False):
+            logger.error("Security alert dropped: queue full")
+            return
+
+        def job():
+            try:
+                self._send_security_alert(
+                    to=to, user_name=user_name, title=title, lines=lines
+                )
+            finally:
+                self._alert_slots.release()
+
         try:
-            self._alert_executor.submit(
-                self._send_security_alert,
-                to=to,
-                user_name=user_name,
-                title=title,
-                lines=lines,
-            )
+            self._alert_executor.submit(job)
         except Exception as exc:
+            self._alert_slots.release()
             logger.error("Security alert not queued: %s", type(exc).__name__)
 
     @staticmethod
@@ -3244,12 +3255,15 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             self._list_my_activity_db_sync, user_id, limit, offset
         )
         entries = []
+        caller = str(uuid.UUID(str(user_id)))
         for row in rows:
+            actor_is_me = str(row.user_id) == caller
             entry = auth_pb2.ActivityEntry(
                 id=str(row.id),
                 action=row.action,
-                ip_address=row.ip_address or "",
-                actor_is_me=str(row.user_id) == str(uuid.UUID(str(user_id))),
+                # Another user's IP is never shown (reset target vs. owner).
+                ip_address=(row.ip_address or "") if actor_is_me else "",
+                actor_is_me=actor_is_me,
             )
             if row.timestamp:
                 entry.timestamp.FromDatetime(row.timestamp)

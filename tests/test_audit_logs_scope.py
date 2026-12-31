@@ -136,3 +136,38 @@ async def test_non_admin_denied(service, role):
     resp, code = await _call(service, role)
     assert code == grpc.StatusCode.PERMISSION_DENIED
     assert list(resp.logs) == []
+
+
+@pytest.mark.asyncio
+async def test_admin_uppercase_own_workspace_accepted(service):
+    resp, code = await _call(service, "admin", str(WS_A).upper())
+    assert code is None
+    assert _actions(resp) == ["a1", "a2"]
+
+
+@pytest.mark.asyncio
+async def test_admin_uppercase_other_workspace_denied(service):
+    resp, code = await _call(service, "admin", str(WS_B).upper())
+    assert code == grpc.StatusCode.PERMISSION_DENIED
+    assert list(resp.logs) == []
+
+
+@pytest.mark.asyncio
+async def test_admin_malformed_workspace_denied(service):
+    resp, code = await _call(service, "admin", "not-a-uuid")
+    assert code == grpc.StatusCode.PERMISSION_DENIED
+    assert list(resp.logs) == []
+
+
+@pytest.mark.asyncio
+async def test_superadmin_malformed_workspace_invalid_argument(service):
+    resp, code = await _call(service, "superadmin", "not-a-uuid")
+    assert code == grpc.StatusCode.INVALID_ARGUMENT
+    assert list(resp.logs) == []
+
+
+@pytest.mark.asyncio
+async def test_unrelated_value_error_is_not_masked(service):
+    with patch.object(service, "_list_audit_logs_db_sync", side_effect=ValueError("x")):
+        with pytest.raises(ValueError):
+            await _call(service, "superadmin", str(WS_B))

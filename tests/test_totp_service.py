@@ -10,7 +10,7 @@ import pytest
 from grpc_services.auth import AuthService
 import aegis.v2.auth_pb2 as auth_pb2
 from config.config import JWT_SECRET
-from models.user import User, UserRole
+from models.user import User, UserActivationStatus, UserRole
 from models.user_session import UserSession
 from models.workspace_membership import WorkspaceMembership
 from utils.auth_utils import hash_password
@@ -69,6 +69,7 @@ def _user():
         email="a@b.com",
         password_hash=hash_password("pw"),
         is_active=True,
+        activation_status=UserActivationStatus.active,
         workspace_id=uuid.uuid4(),
     )
 
@@ -348,6 +349,41 @@ async def test_verify_totp_login_with_correct_code_returns_final_tokens(
     assert response.refresh_token != ""
     added_types = {type(c.args[0]) for c in mock_db.add.call_args_list}
     assert UserSession in added_types
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda u: setattr(u, "is_active", False),
+        lambda u: setattr(
+            u, "activation_status", UserActivationStatus.pending_activation
+        ),
+    ],
+)
+async def test_verify_totp_login_refuses_inactive_user(auth_service, mock_db, mutate):
+    user, secret = _user_with_totp()
+    mutate(user)
+    mock_db.query.return_value.filter.return_value.first.return_value = user
+    _give_membership(mock_db, user)
+    token = _mfa_token(user)
+    context = MagicMock()
+
+    with patch("grpc_services.auth.register_totp_failure") as mock_register:
+        response = await auth_service.VerifyTotpLogin(
+            auth_pb2.VerifyTotpLoginRequest(
+                mfa_token=token, code=pyotp.TOTP(secret).now()
+            ),
+            context,
+        )
+
+    assert response.access_token == ""
+    assert response.refresh_token == ""
+    context.set_code.assert_called_once_with(grpc.StatusCode.UNAUTHENTICATED)
+    context.set_details.assert_called_once_with("Invalid or expired MFA token")
+    mock_register.assert_not_called()
+    added_types = {type(c.args[0]) for c in mock_db.add.call_args_list}
+    assert UserSession not in added_types
 
 
 @pytest.mark.asyncio

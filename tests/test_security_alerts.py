@@ -137,6 +137,16 @@ def _ua_ctx(ua=CHROME_WIN, ip=IP):
 def _seed_session(service, user, browser="Firefox", os="Linux"):
     with service.session_factory() as db:
         db.add(UserSession(user_id=user.id, browser=browser, os=os))
+        # An earlier real login: this is what makes it not the first-ever one.
+        db.add(
+            AuditLog(
+                user_id=user.id,
+                workspace_id=user.workspace_id,
+                action="login.success",
+                target_type="user",
+                target_id=str(user.id),
+            )
+        )
         db.commit()
 
 

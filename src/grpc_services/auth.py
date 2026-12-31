@@ -14,7 +14,7 @@ import grpc
 import jwt
 import pyotp
 from sqlalchemy import and_, delete, event, func, or_
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 import aegis.v2.auth_pb2 as auth_pb2
 import aegis.v2.auth_pb2_grpc as auth_pb2_grpc
@@ -85,6 +85,7 @@ ACTIVITY_ACTION_PREFIXES = (
 ACTIVITY_DEFAULT_LIMIT = 20
 ALERT_MAX_PENDING = 50
 TRUSTED_DEVICE_MAX = 20  # per user; the oldest last_seen_at is evicted
+DEVICE_TOKEN_MAX_LEN = 200  # longer client values are treated as unknown
 ACTIVITY_MAX_LIMIT = 50
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
@@ -263,44 +264,56 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         (decided by the caller). Must run BEFORE the new session row is added.
         """
         now = datetime.now(timezone.utc)
-        if device_token:
-            known = (
-                db.query(TrustedDevice)
-                .filter(
-                    TrustedDevice.user_id == user_id,
-                    TrustedDevice.token_hash == hash_token(device_token),
+        if device_token and len(device_token) > DEVICE_TOKEN_MAX_LEN:
+            device_token = None
+        try:
+            # A failure here must never break the login: roll back to the
+            # savepoint, treat the device as new and issue no token.
+            with db.begin_nested():
+                if device_token:
+                    known = (
+                        db.query(TrustedDevice)
+                        .filter(
+                            TrustedDevice.user_id == user_id,
+                            TrustedDevice.token_hash == hash_token(device_token),
+                        )
+                        .first()
+                    )
+                    if known is not None:
+                        known.last_seen_at = now
+                        db.flush()
+                        return False, device_token
+                raw = generate_opaque_token("aegis_dev_")
+                db.add(
+                    TrustedDevice(
+                        user_id=user_id,
+                        token_hash=hash_token(raw),
+                        created_at=now,
+                        last_seen_at=now,
+                    )
                 )
-                .first()
-            )
-            if known is not None:
-                known.last_seen_at = now
-                return False, device_token
-        raw = generate_opaque_token("aegis_dev_")
-        db.add(
-            TrustedDevice(
-                user_id=user_id,
-                token_hash=hash_token(raw),
-                created_at=now,
-                last_seen_at=now,
-            )
-        )
-        db.flush()
-        overflow = (
-            db.query(TrustedDevice.id)
-            .filter(TrustedDevice.user_id == user_id)
-            .order_by(
-                TrustedDevice.last_seen_at.desc(), TrustedDevice.created_at.desc()
-            )
-            .offset(TRUSTED_DEVICE_MAX)
-            .all()
-        )
-        if overflow:
-            db.execute(
-                delete(TrustedDevice).where(
-                    TrustedDevice.id.in_([row.id for row in overflow])
+                db.flush()
+                overflow = (
+                    db.query(TrustedDevice.id)
+                    .filter(TrustedDevice.user_id == user_id)
+                    .order_by(
+                        TrustedDevice.last_seen_at.desc(),
+                        TrustedDevice.created_at.desc(),
+                        TrustedDevice.id.desc(),
+                    )
+                    .offset(TRUSTED_DEVICE_MAX)
+                    .all()
                 )
-            )
-        return True, raw
+                if overflow:
+                    db.execute(
+                        delete(TrustedDevice).where(
+                            TrustedDevice.id.in_([row.id for row in overflow])
+                        )
+                    )
+            return True, raw
+        except SQLAlchemyError as exc:
+            logger.error("Trusted device update failed: %s", type(exc).__name__)
+            return True, ""
 
     def _create_session_tokens(
         self,
@@ -309,6 +322,7 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         ip_address: str | None = None,
         user_agent: str | None = None,
         device_token: str | None = None,
+        track_device: bool = True,
     ) -> tuple[str, str, str]:
         """Opens a session; returns (access_token, refresh_token, device_token)."""
         # Client-controlled values: bound them to the column sizes.
@@ -320,14 +334,28 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
             raise ValueError("No accessible workspace")
         device = parse_user_agent(user_agent)
         geo = lookup_geoip(ip_address)
-        has_sessions = (
-            db.query(UserSession.id).filter(UserSession.user_id == user.id).first()
-            is not None
-        )
-        is_new_device, device_token = self._resolve_trusted_device(
-            db, user.id, device_token
-        )
-        if is_new_device and has_sessions:
+        # First-ever login = no earlier login audit entry. Signup/setup sessions
+        # write none, and a wipe (recovery/reset) or the rollout leaves earlier
+        # entries, so those cases still alert. Must run BEFORE this login's
+        # own audit row is added.
+        is_new_device, alert_wanted = False, False
+        if track_device:
+            has_logged_in = (
+                db.query(AuditLog.id)
+                .filter(
+                    AuditLog.user_id == user.id,
+                    AuditLog.action.in_(("login.success", "login.passkey_success")),
+                )
+                .first()
+                is not None
+            )
+            is_new_device, device_token = self._resolve_trusted_device(
+                db, user.id, device_token
+            )
+            alert_wanted = is_new_device and has_logged_in
+        else:
+            device_token = ""
+        if alert_wanted:
             when = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
             alert = {
                 "to": user.email,
@@ -453,8 +481,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                 )
                 db.flush()
                 self._notify_pending_invitations(db, user)
-                access_token, refresh_token, _device = self._create_session_tokens(
-                    db, user, ip_address, user_agent
+                access_token, refresh_token, _ = self._create_session_tokens(
+                    db, user, ip_address, user_agent, track_device=False
                 )
                 db.commit()
                 return (access_token, refresh_token), AuthErrorCode.SUCCESS
@@ -687,8 +715,8 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
                     user.workspace.deployment_token = hash_token(agent_token)
                     user.workspace.deployment_token_expires_at = agent_token_expires_at
                 invitation.used_at = datetime.now(timezone.utc)
-                access_token, refresh_token, _device = self._create_session_tokens(
-                    db, user, ip_address, user_agent
+                access_token, refresh_token, _ = self._create_session_tokens(
+                    db, user, ip_address, user_agent, track_device=False
                 )
                 db.commit()
                 return (

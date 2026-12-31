@@ -2,8 +2,11 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from unittest.mock import patch
+from sqlalchemy.exc import OperationalError
 
 import aegis.v2.auth_pb2 as auth_pb2
+from models.audit_log import AuditLog
 from models.trusted_device import TrustedDevice
 from utils.token_utils import hash_token
 
@@ -204,3 +207,83 @@ async def test_passkey_login_returns_and_accepts_device_token(service):
     third = await finish("")
     assert len(_new_device_mails(service)) == 1
     assert third.device_token != first.device_token
+
+
+async def _register(service, email="new@example.com", ua=CHROME_WIN):
+    return await service.Register(
+        auth_pb2.RegisterRequest(
+            email=email, password="strong-password-123", name="New"
+        ),
+        _ua_ctx(ua),
+    )
+
+
+@pytest.mark.asyncio
+async def test_register_creates_no_trusted_device(service):
+    resp = await _register(service)
+    assert resp.access_token
+    assert _devices(service) == []
+
+
+@pytest.mark.asyncio
+async def test_signup_then_first_login_no_alert_then_other_browser_alerts(service):
+    await _register(service)
+    login = await service.Login(
+        auth_pb2.LoginRequest(email="new@example.com", password="strong-password-123"),
+        _ua_ctx(),
+    )
+    assert login.access_token and login.device_token.startswith("aegis_dev_")
+    assert _mail(service).sent == []
+    other = await service.Login(
+        auth_pb2.LoginRequest(email="new@example.com", password="strong-password-123"),
+        _ua_ctx(FIREFOX_LINUX),
+    )
+    assert other.access_token
+    assert len(_new_device_mails(service)) == 1
+
+
+@pytest.mark.asyncio
+async def test_alert_after_wipe_even_though_user_logged_in_before(service):
+    user, _ = _make_user(service)
+    first = await _login(service, user)
+    with service.session_factory() as db:
+        from sqlalchemy import delete
+
+        db.execute(delete(TrustedDevice))  # what a recovery/reset does
+        db.commit()
+    await _login(service, user, first.device_token)
+    assert len(_new_device_mails(service)) == 1
+
+
+@pytest.mark.asyncio
+async def test_existing_user_without_devices_alerts_once_after_rollout(service):
+    user, _ = _make_user(service)
+    _seed_session(service, user)
+    resp = await _login(service, user)
+    assert len(_new_device_mails(service)) == 1
+    await _login(service, user, resp.device_token)
+    assert len(_new_device_mails(service)) == 1
+
+
+@pytest.mark.asyncio
+async def test_overlong_token_is_unknown_not_an_error(service):
+    user, _ = _make_user(service)
+    await _login(service, user)
+    resp = await _login(service, user, "a" * 5000)
+    assert resp.access_token and resp.device_token.startswith("aegis_dev_")
+    assert len(_new_device_mails(service)) == 1
+
+
+@pytest.mark.asyncio
+async def test_device_row_failure_never_breaks_login(service, caplog):
+    user, _ = _make_user(service)
+    _seed_session(service, user)
+    boom = OperationalError("INSERT secret-sql", {}, Exception("db down"))
+    with patch("grpc_services.auth.TrustedDevice", side_effect=boom):
+        resp = await _login(service, user)
+    assert resp.access_token and resp.device_token == ""
+    assert "secret-sql" not in caplog.text
+    assert len(_new_device_mails(service)) == 1
+    assert "login.success" in {
+        a.action for a in service.session_factory().query(AuditLog).all()
+    }

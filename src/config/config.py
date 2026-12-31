@@ -1,5 +1,7 @@
 import logging
 import os
+import sys
+from urllib.parse import urlparse
 
 TEMPORAL_HOST = os.getenv("TEMPORAL_HOST", "localhost:7233")
 TEMPORAL_NAMESPACE = os.getenv("TEMPORAL_NAMESPACE", "default")
@@ -106,6 +108,35 @@ AEGIS_EMAIL_API_URL = os.getenv("AEGIS_EMAIL_API_URL", "https://api.resend.com/e
 # Unset or missing file => geo lookups return None (no error).
 GEOIP_DB_PATH = os.getenv("GEOIP_DB_PATH")
 
+
+def validate_webauthn_config(rp_id: str, origins: list[str]) -> None:
+    """Production-only check: every origin must be https and on the RP ID host
+    (or one of its subdomains). A mismatch would break every passkey."""
+    rp_id = (rp_id or "").lower()
+    for origin in origins:
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https":
+            raise RuntimeError(
+                f"WEBAUTHN_ORIGINS entry {origin!r} must use https in production."
+            )
+        if not rp_id or not (host == rp_id or host.endswith("." + rp_id)):
+            raise RuntimeError(
+                f"WEBAUTHN_ORIGINS entry {origin!r} must match WEBAUTHN_RP_ID "
+                f"{rp_id!r} or be one of its subdomains."
+            )
+
+
+def _is_lower_env() -> bool:
+    _ENV = os.getenv("ENV", "").lower()
+    _DEBUG = os.getenv("DEBUG", "").lower() == "true"
+    _CI = os.getenv("CI", "").lower() == "true"
+    _TESTING = "pytest" in os.getenv("PYTEST_CURRENT_TEST", "") or _CI
+    # PYTEST_CURRENT_TEST is unset while pytest imports modules at collection
+    # time, hence the sys.modules check.
+    return _ENV == "dev" or _DEBUG or _TESTING or "pytest" in sys.modules
+
+
 # In production, we strictly require JWT_SECRET for security.
 if not JWT_SECRET:
     _ENV = os.getenv("ENV", "").lower()
@@ -159,4 +190,13 @@ if not WEBAUTHN_RP_ID or not WEBAUTHN_ORIGINS:
     else:
         raise RuntimeError(
             "WEBAUTHN_RP_ID and WEBAUTHN_ORIGINS must be set in production environments."
+        )
+
+if not _is_lower_env():
+    validate_webauthn_config(WEBAUTHN_RP_ID, WEBAUTHN_ORIGINS)
+    if len(JWT_SECRET) < 32:
+        # Warn only: the current production secret may be short and raising
+        # would cause an outage.
+        logging.getLogger(__name__).warning(
+            "JWT_SECRET is shorter than 32 characters; rotate it to a stronger value."
         )

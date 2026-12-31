@@ -12,7 +12,7 @@ import asyncio
 import grpc
 import jwt
 import pyotp
-from sqlalchemy import delete, event, func
+from sqlalchemy import and_, delete, event, func, or_
 from sqlalchemy.exc import IntegrityError
 
 import aegis.v2.auth_pb2 as auth_pb2
@@ -70,6 +70,18 @@ logger = logging.getLogger(__name__)
 
 # Rotation keeps the original expires_at, so this is also the session lifetime.
 REFRESH_TOKEN_TTL = timedelta(days=7)
+
+# Account-security actions shown to the user; admin actions (scans, members) are not.
+ACTIVITY_ACTION_PREFIXES = (
+    "login.",
+    "totp.",
+    "passkey.",
+    "password.",
+    "security.",
+    "session.",
+)
+ACTIVITY_DEFAULT_LIMIT = 20
+ACTIVITY_MAX_LIMIT = 50
 USER_AGENT_MAX_LEN = 500  # UserSession.user_agent_raw is String(500)
 AUDIT_TARGET_ID_MAX_LEN = 100  # AuditLog.target_id is String(100)
 PASSKEY_NAME_MAX_LEN = 100  # WebauthnCredential.name is String(100)
@@ -3186,6 +3198,63 @@ class AuthService(auth_pb2_grpc.AuthServiceServicer):
         return auth_pb2.ListSessionsResponse(
             sessions=[auth_pb2.SessionInfo(**row) for row in rows]
         )
+
+    def _list_my_activity_db_sync(
+        self, user_id: str, limit: int, offset: int
+    ) -> tuple[list[AuditLog], int]:
+        try:
+            uid = uuid.UUID(str(user_id))
+        except (ValueError, AttributeError, TypeError):
+            return [], 0
+        with self.session_factory() as db:
+            query = db.query(AuditLog).filter(
+                or_(
+                    AuditLog.user_id == uid,
+                    and_(
+                        AuditLog.target_type == "user",
+                        AuditLog.target_id == str(uid),
+                        AuditLog.action == "security.reset_by_owner",
+                    ),
+                ),
+                or_(
+                    *[
+                        AuditLog.action.startswith(p, autoescape=True)
+                        for p in ACTIVITY_ACTION_PREFIXES
+                    ]
+                ),
+            )
+            total = query.count()
+            rows = (
+                query.order_by(AuditLog.timestamp.desc())
+                .limit(limit)
+                .offset(offset)
+                .all()
+            )
+            return rows, total
+
+    @with_identity(verified_only=True)
+    async def ListMyActivity(
+        self, request: auth_pb2.ListMyActivityRequest, context, identity
+    ) -> auth_pb2.ListMyActivityResponse:
+        limit = request.limit if request.limit > 0 else ACTIVITY_DEFAULT_LIMIT
+        limit = min(limit, ACTIVITY_MAX_LIMIT)
+        offset = max(request.offset, 0)
+        user_id = identity["user_id"]
+        rows, total = await asyncio.to_thread(
+            self._list_my_activity_db_sync, user_id, limit, offset
+        )
+        entries = []
+        for row in rows:
+            entry = auth_pb2.ActivityEntry(
+                id=str(row.id),
+                action=row.action,
+                ip_address=row.ip_address or "",
+                actor_is_me=str(row.user_id) == str(uuid.UUID(str(user_id))),
+            )
+            if row.timestamp:
+                entry.timestamp.FromDatetime(row.timestamp)
+            entries.append(entry)
+        return auth_pb2.ListMyActivityResponse(entries=entries, total=total)
 
     def _revoke_session_db_sync(self, user_id: str, session_id: str) -> AuthErrorCode:
         try:

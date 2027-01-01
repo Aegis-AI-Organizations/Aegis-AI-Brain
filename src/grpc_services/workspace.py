@@ -1592,10 +1592,10 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
             author_name, author_email = authors.get(log.user_id, ("", ""))
             entry = company_pb2.AuditLogEntry(
                 id=str(log.id),
-                user_id=str(log.user_id),
+                user_id=str(log.user_id) if log.user_id else "",
                 user_name=author_name,
                 user_email=author_email,
-                workspace_id=str(log.workspace_id),
+                workspace_id=str(log.workspace_id) if log.workspace_id else "",
                 action=log.action,
                 target_type=log.target_type,
                 target_id=log.target_id,

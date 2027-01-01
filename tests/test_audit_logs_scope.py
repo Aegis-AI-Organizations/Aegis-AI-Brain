@@ -238,6 +238,7 @@ async def test_deleted_or_missing_user_gives_empty_author(service):
     for action in ("by_ghost", "by_nobody"):
         assert by_action[action].user_name == ""
         assert by_action[action].user_email == ""
+    assert by_action["by_nobody"].user_id == ""
 
 
 @pytest.mark.asyncio

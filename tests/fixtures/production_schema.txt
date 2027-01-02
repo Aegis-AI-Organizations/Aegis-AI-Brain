@@ -77,6 +77,24 @@ COL security_recovery_requests.id uuid null=NO def=-
 COL security_recovery_requests.requested_ip character varying(64) null=YES def=-
 COL security_recovery_requests.token_hash character varying(255) null=NO def=-
 COL security_recovery_requests.user_id uuid null=NO def=-
+COL support_ticket_attachments.content_type character varying(100) null=NO def=-
+COL support_ticket_attachments.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL support_ticket_attachments.id uuid null=NO def=gen_random_uuid()
+COL support_ticket_attachments.message_id uuid null=NO def=-
+COL support_ticket_attachments.object_name character varying(512) null=NO def=-
+COL support_ticket_attachments.size_bytes bigint null=NO def=-
+COL support_ticket_messages.author_id uuid null=NO def=-
+COL support_ticket_messages.body text null=NO def=-
+COL support_ticket_messages.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL support_ticket_messages.id uuid null=NO def=gen_random_uuid()
+COL support_ticket_messages.ticket_id uuid null=NO def=-
+COL support_tickets.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL support_tickets.created_by uuid null=NO def=-
+COL support_tickets.id uuid null=NO def=gen_random_uuid()
+COL support_tickets.status USER-DEFINED null=NO def='open'::support_ticket_status
+COL support_tickets.subject character varying(255) null=NO def=-
+COL support_tickets.updated_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL support_tickets.workspace_id uuid null=NO def=-
 COL token_ledger.amount bigint null=NO def=-
 COL token_ledger.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
 COL token_ledger.id uuid null=NO def=gen_random_uuid()
@@ -183,6 +201,14 @@ CON scans scans_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspac
 CON security_recovery_requests security_recovery_requests_pkey PRIMARY KEY (id)
 CON security_recovery_requests security_recovery_requests_token_hash_key UNIQUE (token_hash)
 CON security_recovery_requests security_recovery_requests_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+CON support_ticket_attachments support_ticket_attachments_message_id_fkey FOREIGN KEY (message_id) REFERENCES support_ticket_messages(id) ON DELETE CASCADE
+CON support_ticket_attachments support_ticket_attachments_pkey PRIMARY KEY (id)
+CON support_ticket_messages support_ticket_messages_author_id_fkey FOREIGN KEY (author_id) REFERENCES users(id) ON DELETE CASCADE
+CON support_ticket_messages support_ticket_messages_pkey PRIMARY KEY (id)
+CON support_ticket_messages support_ticket_messages_ticket_id_fkey FOREIGN KEY (ticket_id) REFERENCES support_tickets(id) ON DELETE CASCADE
+CON support_tickets support_tickets_created_by_fkey FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
+CON support_tickets support_tickets_pkey PRIMARY KEY (id)
+CON support_tickets support_tickets_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 CON token_ledger token_ledger_pkey PRIMARY KEY (id)
 CON token_ledger token_ledger_scan_id_fkey FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE SET NULL
 CON token_ledger token_ledger_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
@@ -206,6 +232,7 @@ CON workspaces ck_workspaces_visibility CHECK (((visibility)::text = ANY ((ARRAY
 CON workspaces fk_workspaces_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE SET NULL
 CON workspaces workspaces_deployment_token_key UNIQUE (deployment_token)
 CON workspaces workspaces_pkey PRIMARY KEY (id)
+ENUM support_ticket_status: open,in_progress,resolved,closed
 ENUM user_activation_status: active,pending_activation
 ENUM user_role: superadmin,admin,billing_aegis,technicien,support,commercial,owner,billing_client,operateur,viewer
 EXT pgcrypto
@@ -236,6 +263,10 @@ IDX ix_password_reset_tokens_user_id public.password_reset_tokens USING btree (u
 IDX ix_recovery_codes_user_hash public.recovery_codes USING btree (user_id, code_hash)
 IDX ix_refresh_tokens_session_id public.refresh_tokens USING btree (session_id)
 IDX ix_security_recovery_requests_user_id public.security_recovery_requests USING btree (user_id)
+IDX ix_support_ticket_attachments_message_id public.support_ticket_attachments USING btree (message_id)
+IDX ix_support_ticket_messages_ticket_id_created_at public.support_ticket_messages USING btree (ticket_id, created_at)
+IDX ix_support_tickets_status public.support_tickets USING btree (status)
+IDX ix_support_tickets_workspace_id_created_at public.support_tickets USING btree (workspace_id, created_at)
 IDX ix_token_ledger_scan_id_reason_unique public.token_ledger USING btree (scan_id, reason) WHERE (scan_id IS NOT NULL)
 IDX ix_user_sessions_user_id public.user_sessions USING btree (user_id)
 IDX ix_webauthn_credentials_credential_id public.webauthn_credentials USING btree (credential_id)
@@ -256,6 +287,9 @@ IDX scans_pkey public.scans USING btree (id)
 IDX scans_temporal_workflow_id_key public.scans USING btree (temporal_workflow_id)
 IDX security_recovery_requests_pkey public.security_recovery_requests USING btree (id)
 IDX security_recovery_requests_token_hash_key public.security_recovery_requests USING btree (token_hash)
+IDX support_ticket_attachments_pkey public.support_ticket_attachments USING btree (id)
+IDX support_ticket_messages_pkey public.support_ticket_messages USING btree (id)
+IDX support_tickets_pkey public.support_tickets USING btree (id)
 IDX token_ledger_pkey public.token_ledger USING btree (id)
 IDX user_sessions_pkey public.user_sessions USING btree (id)
 IDX users_email_key public.users USING btree (email)

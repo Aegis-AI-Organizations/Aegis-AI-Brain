@@ -338,6 +338,32 @@ def render_workspace_invitation_email(
     return f"Invitation à {workspace_name}", html_body, text_body
 
 
+def render_ticket_notification_email(
+    *,
+    ticket_subject: str,
+    message_preview: str,
+    url: str,
+) -> tuple[str, str, str]:
+    text_body, html_body = _build_email_parts(
+        recipient_name="",
+        company_name=BRAND_NAME,
+        action_url=url,
+        action_label="Voir le ticket",
+        eyebrow="Support Aegis AI",
+        headline=f"Nouveau message sur le ticket « {ticket_subject} »",
+        subheadline="Un nouveau message a été ajouté à votre ticket de support.",
+        intro_sentence=message_preview,
+        body_sentence="Cliquez sur le bouton ci-dessous pour consulter le ticket et répondre.",
+        security_note=(
+            "Ce lien est personnel et ne doit pas être partagé. "
+            "Si vous ne reconnaissez pas ce ticket, contactez le support."
+        ),
+        greeting="Bonjour,",
+        preheader=f"Nouveau message sur le ticket « {ticket_subject} ».",
+    )
+    return f"Ticket « {ticket_subject} » : nouveau message", html_body, text_body
+
+
 def render_access_renewal_email(
     *,
     owner_name: str,
@@ -479,6 +505,23 @@ def send_workspace_invitation_email(
     """Send the workspace invitation mail. Delivery errors propagate to the caller."""
     subject, html_body, text_body = render_workspace_invitation_email(
         workspace_name=workspace_name, inviter_email=inviter_email, url=url
+    )
+    service = email_service or create_email_service()
+    service.send_email(to, subject, html_body, text_body)
+    return True
+
+
+def send_ticket_notification_email(
+    *,
+    to: str,
+    ticket_subject: str,
+    message_preview: str,
+    url: str,
+    email_service: EmailService | None = None,
+) -> bool:
+    """Send the ticket notification mail. Delivery errors propagate to the caller."""
+    subject, html_body, text_body = render_ticket_notification_email(
+        ticket_subject=ticket_subject, message_preview=message_preview, url=url
     )
     service = email_service or create_email_service()
     service.send_email(to, subject, html_body, text_body)

@@ -60,7 +60,9 @@ def mock_db(auth_service):
     db = MagicMock()
     auth_service._session_factory.return_value.__enter__.return_value = db
     auth_service._session_factory.return_value.__exit__.return_value = False
-    return db
+    # The new-device alert hooks the (mock) session's commit; not under test here.
+    with patch("grpc_services.auth.event.listen"):
+        yield db
 
 
 def _user():
@@ -794,7 +796,7 @@ async def _verify_login(service, user, code, jti=None, context=None):
     context = context or MagicMock()
     token = _mfa_token(user, jti=jti)
     with patch.object(
-        AuthService, "_create_session_tokens", return_value=("access", "refresh")
+        AuthService, "_create_session_tokens", return_value=("access", "refresh", "dev")
     ):
         resp = await service.VerifyTotpLogin(
             auth_pb2.VerifyTotpLoginRequest(mfa_token=token, code=code), context
@@ -935,7 +937,9 @@ def test_concurrent_recovery_code_double_consume_yields_one_success(tmp_path):
 
     threads = [threading.Thread(target=attempt) for _ in range(2)]
     # Patch once outside the threads: patch.object is not thread-safe.
-    with patch.object(AuthService, "_create_session_tokens", return_value=("a", "r")):
+    with patch.object(
+        AuthService, "_create_session_tokens", return_value=("a", "r", "d")
+    ):
         for t in threads:
             t.start()
         for t in threads:

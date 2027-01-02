@@ -225,7 +225,7 @@ async def test_switched_workspace_token_stays_bound_to_revocable_session(
     service = AuthService()
     service._session_factory = registration_db
     register(service)
-    (login_token, _), code = service._login_db_sync(
+    (login_token, _, _device), code = service._login_db_sync(
         auth_pb2.LoginRequest(email="solo@example.com", password="strong-password-123")
     )
     assert code.name == "SUCCESS"

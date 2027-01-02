@@ -97,10 +97,10 @@ def test_webauthn_credentials_migration_creates_table():
 
 
 def test_support_tickets_migration_creates_tables():
-    migration = Path("alembic/versions/20261231_0002_support_tickets.py").read_text()
+    migration = Path("alembic/versions/20261231_0003_support_tickets.py").read_text()
 
-    assert 'revision = "20261231_0002"' in migration
-    assert 'down_revision = "20261231_0001"' in migration
+    assert 'revision = "20261231_0003"' in migration
+    assert 'down_revision = "20261231_0002"' in migration
     assert '"support_tickets"' in migration
     assert '"support_ticket_messages"' in migration
     assert '"support_ticket_attachments"' in migration
@@ -126,7 +126,7 @@ def test_support_tickets_migration_creates_tables():
 
 
 def test_support_tickets_migration_downgrade_drops_everything():
-    migration = Path("alembic/versions/20261231_0002_support_tickets.py").read_text()
+    migration = Path("alembic/versions/20261231_0003_support_tickets.py").read_text()
 
     assert "def downgrade" in migration
     assert 'op.drop_table("support_ticket_attachments")' in migration

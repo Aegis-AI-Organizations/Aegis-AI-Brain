@@ -101,6 +101,11 @@ COL token_ledger.id uuid null=NO def=gen_random_uuid()
 COL token_ledger.reason character varying(255) null=NO def=-
 COL token_ledger.scan_id uuid null=YES def=-
 COL token_ledger.workspace_id uuid null=NO def=-
+COL trusted_devices.created_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL trusted_devices.id uuid null=NO def=-
+COL trusted_devices.last_seen_at timestamp with time zone null=NO def=CURRENT_TIMESTAMP
+COL trusted_devices.token_hash character varying(255) null=NO def=-
+COL trusted_devices.user_id uuid null=NO def=-
 COL user_sessions.browser character varying(100) null=YES def=-
 COL user_sessions.city character varying(100) null=YES def=-
 COL user_sessions.country character varying(100) null=YES def=-
@@ -212,6 +217,9 @@ CON support_tickets support_tickets_workspace_id_fkey FOREIGN KEY (workspace_id)
 CON token_ledger token_ledger_pkey PRIMARY KEY (id)
 CON token_ledger token_ledger_scan_id_fkey FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE SET NULL
 CON token_ledger token_ledger_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+CON trusted_devices trusted_devices_pkey PRIMARY KEY (id)
+CON trusted_devices trusted_devices_token_hash_key UNIQUE (token_hash)
+CON trusted_devices trusted_devices_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 CON user_sessions user_sessions_pkey PRIMARY KEY (id)
 CON user_sessions user_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 CON users users_email_key UNIQUE (email)
@@ -268,6 +276,7 @@ IDX ix_support_ticket_messages_ticket_id_created_at public.support_ticket_messag
 IDX ix_support_tickets_status public.support_tickets USING btree (status)
 IDX ix_support_tickets_workspace_id_created_at public.support_tickets USING btree (workspace_id, created_at)
 IDX ix_token_ledger_scan_id_reason_unique public.token_ledger USING btree (scan_id, reason) WHERE (scan_id IS NOT NULL)
+IDX ix_trusted_devices_user_id public.trusted_devices USING btree (user_id)
 IDX ix_user_sessions_user_id public.user_sessions USING btree (user_id)
 IDX ix_webauthn_credentials_credential_id public.webauthn_credentials USING btree (credential_id)
 IDX ix_webauthn_credentials_user_id public.webauthn_credentials USING btree (user_id)
@@ -291,6 +300,8 @@ IDX support_ticket_attachments_pkey public.support_ticket_attachments USING btre
 IDX support_ticket_messages_pkey public.support_ticket_messages USING btree (id)
 IDX support_tickets_pkey public.support_tickets USING btree (id)
 IDX token_ledger_pkey public.token_ledger USING btree (id)
+IDX trusted_devices_pkey public.trusted_devices USING btree (id)
+IDX trusted_devices_token_hash_key public.trusted_devices USING btree (token_hash)
 IDX user_sessions_pkey public.user_sessions USING btree (id)
 IDX users_email_key public.users USING btree (email)
 IDX users_pkey public.users USING btree (id)

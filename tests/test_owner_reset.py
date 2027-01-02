@@ -18,6 +18,7 @@ from models.audit_log import AuditLog
 from models.recovery_code import RecoveryCode
 from models.refresh_token import RefreshToken
 from models.user import User, UserRole
+from models.trusted_device import TrustedDevice
 from models.user_session import UserSession
 from models.webauthn_credential import WebauthnCredential
 from models.workspace import Workspace
@@ -574,3 +575,20 @@ def test_security_reset_email_content():
     assert "Acme" in text and "2026-12-30 14:05 UTC" in text
     assert "Me connecter" in html
     assert "mot de passe" in text and "support" in text
+
+
+@pytest.mark.asyncio
+async def test_owner_reset_deletes_only_the_members_trusted_devices(
+    service, email_mock
+):
+    ws, owner, member = _setup(service)
+    with service.session_factory() as db:
+        db.add(TrustedDevice(user_id=member.id, token_hash="m1"))
+        db.add(TrustedDevice(user_id=member.id, token_hash="m2"))
+        db.add(TrustedDevice(user_id=owner.id, token_hash="o1"))
+        db.commit()
+    resp, code, _ = await _reset(service, owner, ws, member.id)
+    assert resp.success is True and code is None
+    with service.session_factory() as db:
+        assert db.query(TrustedDevice).filter_by(user_id=member.id).count() == 0
+        assert db.query(TrustedDevice).filter_by(user_id=owner.id).count() == 1

@@ -16,6 +16,7 @@ from models.notification import Notification
 from models.recovery_code import RecoveryCode
 from models.webauthn_credential import WebauthnCredential
 from models.security_recovery_request import SecurityRecoveryRequest
+from models.trusted_device import TrustedDevice
 from models.support_ticket import (
     SupportTicket,
     SupportTicketAttachment,
@@ -46,6 +47,7 @@ __all__ = [
     "RecoveryCode",
     "WebauthnCredential",
     "SecurityRecoveryRequest",
+    "TrustedDevice",
     "SupportTicket",
     "SupportTicketAttachment",
     "SupportTicketMessage",

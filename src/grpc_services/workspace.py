@@ -1583,16 +1583,19 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
                 return company_pb2.ListAuditLogsResponse()
 
-        logs, total = await asyncio.to_thread(
+        logs, total, authors = await asyncio.to_thread(
             self._list_audit_logs_db_sync, limit, offset, workspace_uuid
         )
 
         logs_entries = []
         for log in logs:
+            author_name, author_email = authors.get(log.user_id, ("", ""))
             entry = company_pb2.AuditLogEntry(
                 id=str(log.id),
-                user_id=str(log.user_id),
-                workspace_id=str(log.workspace_id),
+                user_id=str(log.user_id) if log.user_id else "",
+                user_name=author_name,
+                user_email=author_email,
+                workspace_id=str(log.workspace_id) if log.workspace_id else "",
                 action=log.action,
                 target_type=log.target_type,
                 target_id=log.target_id,
@@ -1628,4 +1631,14 @@ class WorkspaceService(company_pb2_grpc.WorkspaceServiceServicer):
                 .offset(offset)
                 .all()
             )
-            return logs, total
+            # One query for the whole page; deleted users are simply absent.
+            user_ids = {log.user_id for log in logs if log.user_id}
+            authors = {}
+            if user_ids:
+                rows = (
+                    db.query(User.id, User.name, User.email)
+                    .filter(User.id.in_(user_ids))
+                    .all()
+                )
+                authors = {r.id: (r.name or "", r.email or "") for r in rows}
+            return logs, total, authors

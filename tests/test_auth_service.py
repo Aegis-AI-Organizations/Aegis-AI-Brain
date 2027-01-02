@@ -11,6 +11,7 @@ import uuid
 from grpc_services.auth import AuthService
 import aegis.v2.auth_pb2 as auth_pb2
 import models.agent  # noqa: F401 - registers SQLAlchemy relationship targets.
+from models.trusted_device import TrustedDevice
 from models.workspace import Workspace
 from models.onboarding_invitation import OnboardingInvitation
 from models.user import User, UserActivationStatus, UserRole
@@ -41,7 +42,9 @@ def mock_db(auth_service):
     auth_service._session_factory.return_value.__exit__.return_value = False
     # Login counts the user's passkeys (query(count).filter(...).scalar()).
     db.query.return_value.filter.return_value.scalar.return_value = 0
-    return db
+    # The new-device alert hooks the (mock) session's commit; not under test here.
+    with patch("grpc_services.auth.event.listen"):
+        yield db
 
 
 @pytest.mark.asyncio
@@ -65,7 +68,7 @@ async def test_login_success(auth_service, mock_db):
     assert response.access_token != ""
     assert response.refresh_token != ""
     added_types = {type(c.args[0]) for c in mock_db.add.call_args_list}
-    assert added_types == {UserSession, RefreshToken, AuditLog}
+    assert added_types == {UserSession, RefreshToken, AuditLog, TrustedDevice}
     mock_db.commit.assert_called_once()
 
 

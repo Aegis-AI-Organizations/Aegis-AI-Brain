@@ -32,6 +32,8 @@ NOTIFICATION_TYPES = frozenset(
         "agent_disconnected",
         "low_balance",
         "security_recovery_requested",
+        "ticket_created",
+        "ticket_message_received",
     }
 )
 # Shown regardless of the caller's active workspace.
@@ -41,6 +43,8 @@ USER_LEVEL_TYPES = frozenset(
         "role_changed",
         "removed_from_workspace",
         "security_recovery_requested",
+        "ticket_created",
+        "ticket_message_received",
     }
 )
 # Still visible after the caller left the workspace.

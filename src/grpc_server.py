@@ -11,6 +11,7 @@ import aegis.v2.billing_pb2_grpc as billing_pb2_grpc
 import aegis.v2.notification_pb2_grpc as notification_pb2_grpc
 import aegis.v2.agent_pb2_grpc as agent_pb2_grpc
 import aegis.v2.internal_auth_pb2_grpc as internal_auth_pb2_grpc
+import aegis.v2.ticket_pb2_grpc as ticket_pb2_grpc
 
 from config.config import (
     GRPC_PORT,
@@ -29,7 +30,9 @@ from grpc_services.notifications import NotificationService
 from grpc_services.agent import AgentService
 from grpc_services.internal_auth import InternalAuthService
 from grpc_services.interceptors import AuthInterceptor
+from grpc_services.tickets import TicketService
 from services.email_service import create_email_service
+from services.ticket_storage import TicketStorageClient
 
 logger = logging.getLogger("aegis_brain_grpc")
 
@@ -63,6 +66,11 @@ async def serve(port: str, temporal_client=None):
     )
     company_pb2_grpc.add_WorkspaceServiceServicer_to_server(
         WorkspaceService(email_service=email_service), server
+    )
+    ticket_storage_client = TicketStorageClient()
+    ticket_pb2_grpc.add_TicketServiceServicer_to_server(
+        TicketService(email_service=email_service, minio_client=ticket_storage_client),
+        server,
     )
     billing_pb2_grpc.add_BillingServiceServicer_to_server(BillingService(), server)
     notification_pb2_grpc.add_NotificationServiceServicer_to_server(

@@ -94,3 +94,45 @@ def test_webauthn_credentials_migration_creates_table():
     assert '"ix_webauthn_credentials_credential_id"' in migration
     assert '"ix_webauthn_credentials_user_id"' in migration
     assert "unique=True" in migration
+
+
+def test_support_tickets_migration_creates_tables():
+    migration = Path("alembic/versions/20261231_0003_support_tickets.py").read_text()
+
+    assert 'revision = "20261231_0003"' in migration
+    assert 'down_revision = "20261231_0002"' in migration
+    assert '"support_tickets"' in migration
+    assert '"support_ticket_messages"' in migration
+    assert '"support_ticket_attachments"' in migration
+    assert 'name="support_ticket_status"' in migration
+    assert '"open"' in migration
+    assert '"in_progress"' in migration
+    assert '"resolved"' in migration
+    assert '"closed"' in migration
+    assert '"workspace_id"' in migration
+    assert 'ForeignKey("workspaces.id", ondelete="CASCADE")' in migration
+    assert 'ForeignKey("users.id", ondelete="CASCADE")' in migration
+    assert 'ForeignKey("support_tickets.id", ondelete="CASCADE")' in migration
+    assert 'ForeignKey("support_ticket_messages.id", ondelete="CASCADE")' in migration
+    assert '"subject", sa.String(255), nullable=False' in migration
+    assert '"body", sa.Text(), nullable=False' in migration
+    assert '"object_name", sa.String(512), nullable=False' in migration
+    assert '"content_type", sa.String(100), nullable=False' in migration
+    assert '"size_bytes", sa.BigInteger(), nullable=False' in migration
+    assert '"ix_support_tickets_workspace_id_created_at"' in migration
+    assert '"ix_support_tickets_status"' in migration
+    assert '"ix_support_ticket_messages_ticket_id_created_at"' in migration
+    assert '"ix_support_ticket_attachments_message_id"' in migration
+
+
+def test_support_tickets_migration_downgrade_drops_everything():
+    migration = Path("alembic/versions/20261231_0003_support_tickets.py").read_text()
+
+    assert "def downgrade" in migration
+    assert 'op.drop_table("support_ticket_attachments")' in migration
+    assert 'op.drop_table("support_ticket_messages")' in migration
+    assert 'op.drop_table("support_tickets")' in migration
+    assert (
+        'sa.Enum(name="support_ticket_status").drop(op.get_bind(), checkfirst=True)'
+        in migration
+    )
